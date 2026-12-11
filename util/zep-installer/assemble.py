@@ -14,6 +14,7 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 UPSTREAM = "4d61c6a1c2c19d6a6c1bb4cd9bad0904457e8548"
+BASELINE = "033fc863e6031517e734ef61ea90ad374467d2e6"
 WORK = Path(os.environ["RUNNER_TEMP"]) / "zep"
 CACHE = WORK / "downloads"
 STAGE = WORK / "setup"
@@ -23,6 +24,7 @@ NIGHTLY = "https://nightly.link/ixray-team/ixray-1.6-stcop/actions/runs"
 VC = "9c02c9ed120f671b900e6b9471d890e3b2414117a7e53f4ae2e855466fa2b7c9"
 # Nightly.Link retrieves the public GitHub Actions ZIP. SHA256 pins the original artifact bytes.
 INPUTS = {
+    "cop-baseline.zip": (f"https://codeload.github.com/ixray-team/ixray-multiplatform-assets/zip/{BASELINE}", "8ae951d76a29dcc5794f6cb51d2624706673151f0b3d692db9b547def1f6b45f"),
     "editors-cop.zip": (f"{NIGHTLY}/48841694389/editors-publish-cop-windows-2022-x64-{UPSTREAM}.zip", "5ea5a584a0124863148ca89f24d216b6d06ac4228ff9e0c5c889a7512a712e9d"),
     "utilities.zip": (f"{NIGHTLY}/48841694347/utilities-publish-windows-2022-x64-{UPSTREAM}.zip", "63fff53054c7a9a9d87a57106666e4ac24671ded903cbc6bf6041d620a53ebcf"),
     "plugins.zip": (f"{NIGHTLY}/48841694639/plugins-binaries-windows-2022-x64-Release-{UPSTREAM}.zip", "4b2a263ba4ea465926a242438243a59874d2e7a91ccf50c6add146a5c5567997"),
@@ -77,6 +79,36 @@ def copy(source, destination):
     shutil.copyfile(source, destination)
 
 
+def add_cop_baseline():
+    # Upstream publishes a difference against this set. Keep every file from the
+    # editor release and fill the remaining paths from its original CoP baseline.
+    prefix = f"ixray-multiplatform-assets-{BASELINE}/"
+    gamedata_prefix = prefix + "gamedata_cop/"
+    notices = PAYLOAD / "licenses/CoP-assets"
+    notices.mkdir(parents=True)
+    with ZipFile(CACHE / "cop-baseline.zip") as archive:
+        for item in archive.infolist():
+            if item.is_dir() or not item.filename.startswith(gamedata_prefix):
+                continue
+            destination = PAYLOAD / "gamedata" / item.filename[len(gamedata_prefix):]
+            if destination.exists():
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(item) as source, destination.open("wb") as target:
+                shutil.copyfileobj(source, target)
+        for name in ("README.md", "LICENSE.txt"):
+            (notices / name).write_bytes(archive.read(prefix + name))
+    (notices / "SOURCE.txt").write_text(
+        "Call of Pripyat assets from IX-Ray Team's ixray-multiplatform-assets repository.\n"
+        "Credits: GSC Game World, IX-Ray Team and contributors.\n"
+        f"https://github.com/ixray-team/ixray-multiplatform-assets/tree/{BASELINE}/gamedata_cop\n"
+        "CC BY-NC-SA 4.0 unless otherwise specified. https://creativecommons.org/licenses/by-nc-sa/4.0/\n"
+        "The original CoP files are copied unchanged. Where the IX-Ray editor release supplies the same path, "
+        "this distribution uses the editor release's version. See the accompanying original notices.\n",
+        encoding="utf-8",
+    )
+
+
 def pack():
     for name, (_, expected) in INPUTS.items():
         if digest(CACHE / name) != expected:
@@ -84,6 +116,7 @@ def pack():
     STAGE.mkdir(parents=True)
     PAYLOAD.mkdir()
     unpack("editors-cop.zip", PAYLOAD, lambda n: not n.startswith("bin/"))
+    add_cop_baseline()
     unpack("utilities.zip", PAYLOAD / "utilities", lambda n: n.startswith("bin/"))
     with ZipFile(CACHE / "plugins.zip") as archive:
         maya = PAYLOAD / "DCC" / "Maya"
@@ -117,12 +150,17 @@ def pack():
         if marker not in exe:
             raise ValueError(f"Missing editor patch marker: {marker!r}")
     for path in ("bin/xrECore.dll", "bin/xrRender_R4.dll", "utilities/bin/xrLevelBuilder.exe",
-                 "utilities/bin/xrCompress.exe", "utilities/bin/CuTrace.ptx", "ActorEditorLevel.cform", "fs.ltx"):
+                 "utilities/bin/xrCompress.exe", "utilities/bin/CuTrace.ptx", "ActorEditorLevel.cform", "fs.ltx",
+                 "gamedata/gamemtl.xr", "gamedata/lanims.xr", "gamedata/particles.xr", "gamedata/senvironment.xr",
+                 "gamedata/shaders.xr", "gamedata/shaders_xrlc.xr", "gamedata/configs/weapons/weapons.ltx",
+                 "gamedata/shaders/d3d11/stub_default.xml", "gamedata/shaders/d3d11/stub_default.vs.hlsl",
+                 "gamedata/shaders/d3d11/stub_default.ps.hlsl", "gamedata/textures/ed/ed_not_existing_texture.dds"):
         if not (PAYLOAD / path).is_file():
             raise ValueError(f"Incomplete SDK payload: {path}")
     unpack("nsis.zip", WORK / "tools", lambda n: True)
     unpack("vulkan-components.zip", WORK / "vulkan", lambda n: n.endswith("/x64/vulkan-1.dll"))
-    license_paths = (PAYLOAD / "licenses/LICENSE.rus.md", PAYLOAD / "licenses/NVIDIA-Dependencies.txt",
+    license_paths = (PAYLOAD / "licenses/LICENSE.rus.md", PAYLOAD / "licenses/CoP-assets/SOURCE.txt",
+                     PAYLOAD / "licenses/CoP-assets/LICENSE.txt", PAYLOAD / "licenses/NVIDIA-Dependencies.txt",
                      PAYLOAD / "utilities/bin/licenses/NVIDIA/CUDA-cuda_cudart.txt", PAYLOAD / "utilities/bin/licenses/NVIDIA/OptiX-EULA.txt")
     intro = ("Условия использования комплектующих\n\nВ комплект входят редакторы IX-Ray, а также компилятор с компонентами CUDA и OptiX. "
              "При установке применяются приведённые далее условия для соответствующих компонентов.")

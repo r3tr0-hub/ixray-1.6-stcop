@@ -12,8 +12,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 90
     env:
-      NATIVE_RUN: '48860945476'
-      NATIVE_SHA: '9958e4db7368efd367c6695fbea447fe9001dfa1'
+      NATIVE_RUN: '48870884045'
+      NATIVE_SHA: '2fa1e892b200fe3452b721abd5c9c3999c3e3b0d'
     steps:
       - uses: actions/checkout@v7
       - name: Fetch and verify SDK inputs
@@ -40,9 +40,18 @@ jobs:
           run-id: ${{ env.NATIVE_RUN }}
           name: zep-sdk-binaries-${{ env.NATIVE_SHA }}
           path: ${{ runner.temp }}/zep/native
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.NATIVE_RUN }}
+          name: zep-sdk-probe-libs-${{ env.NATIVE_SHA }}
+          path: ${{ runner.temp }}/zep/probe-libs
+      - name: Compile fallback shader smoke against the matching xrCore
+        shell: pwsh
+        run: ./util/zep-installer/build-probe.ps1
       - name: Assemble SDK and compile installer
         run: python util/zep-installer/assemble.py pack
-      - name: Install, check files and shortcuts, run loader, test existing folder
+      - name: Test the installed standalone SDK, local asset merge and shader loading through xrCore
         shell: pwsh
         run: ./util/zep-installer/smoke.ps1
       - uses: actions/upload-artifact@v7
