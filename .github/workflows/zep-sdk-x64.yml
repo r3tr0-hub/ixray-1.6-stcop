@@ -51,6 +51,8 @@ jobs:
           $p = Start-Process $exe -ArgumentList '--run-sdk-macro' -WorkingDirectory $bin -PassThru
           if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Editor loader smoke timed out' }
           if ($p.ExitCode -ne 2) { throw "Expected the SDK argument error code 2, received $($p.ExitCode)" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          "LevelEditor.exe built from $env:GITHUB_SHA, SHA-256 $hash, loader exit $($p.ExitCode)" >> $env:GITHUB_STEP_SUMMARY
           Write-Host "SDK loader smoke passed. CPU loader, DLL imports and argument parsing reached the expected exit."
       - uses: actions/upload-artifact@v7
         with:
