@@ -102,7 +102,7 @@ Section
   CreateDirectory "$SMPROGRAMS\IX-Ray SDK ZEP"
   SetOutPath "$Project"
   CreateShortcut "$SMPROGRAMS\IX-Ray SDK ZEP\Level Editor.lnk" "$INSTDIR\bin\LevelEditor.exe"
-  CreateShortcut "$SMPROGRAMS\IX-Ray SDK ZEP\Level Editor - замеры расстановки.lnk" "$INSTDIR\bin\LevelEditor.exe" "-le_add_timings"
+  CreateShortcut "$SMPROGRAMS\IX-Ray SDK ZEP\Level Editor - Placement Timings.lnk" "$INSTDIR\bin\LevelEditor.exe" "-le_add_timings"
   CreateShortcut "$SMPROGRAMS\IX-Ray SDK ZEP\Level Builder.lnk" "$INSTDIR\utilities\bin\xrLevelBuilder.exe" "-fsltx fs.ltx"
   CreateShortcut "$INSTDIR\Level Editor.lnk" "$INSTDIR\bin\LevelEditor.exe"
   CreateShortcut "$INSTDIR\Level Builder.lnk" "$INSTDIR\utilities\bin\xrLevelBuilder.exe" "-fsltx fs.ltx"

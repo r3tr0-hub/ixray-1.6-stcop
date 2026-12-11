@@ -52,7 +52,7 @@ $Project = if (Test-Path -LiteralPath 'D:\ixray\sdk-develop\fs.ltx') { 'D:\ixray
 Assert-Shortcut (Join-Path $Install 'Level Editor.lnk') $Editor $Project ''
 Assert-Shortcut (Join-Path $Install 'Level Builder.lnk') $Builder $Project '-fsltx fs.ltx'
 Assert-Shortcut (Join-Path $Programs 'Level Editor.lnk') $Editor $Project ''
-Assert-Shortcut (Join-Path $Programs 'Level Editor - замеры расстановки.lnk') $Editor $Project '-le_add_timings'
+Assert-Shortcut (Join-Path $Programs 'Level Editor - Placement Timings.lnk') $Editor $Project '-le_add_timings'
 Assert-Shortcut (Join-Path $Programs 'Level Builder.lnk') $Builder $Project '-fsltx fs.ltx'
 
 if (-not (Test-Path "$env:SystemRoot/System32/vulkan-1.dll")) {
