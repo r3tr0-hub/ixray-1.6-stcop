@@ -38,7 +38,8 @@ ref_shader CXMLBlend::Compile(const char* Texture)
 		ValidDir.pop_back();
 	}
 
-	if (!Parser.Load(_game_shaders_, ValidDir.c_str(), File) || !Parser.GetRoot())
+	const bool Loaded = Parser.Load(_game_shaders_, ValidDir.c_str(), File) && Parser.GetRoot();
+	if (!Loaded)
 	{
 		string_path Path;
 		const auto* Entry = FS.exist(Path, _game_shaders_, Parser.m_xml_file_name);
@@ -47,15 +48,20 @@ ref_shader CXMLBlend::Compile(const char* Texture)
 			Msg("! Shader XML loose addon source: %s", Entry->wrap);
 		}
 
-		Debug.fatal(DEBUG_INFO, "Cannot load shader XML from $game_shaders$: %s. Check the active SDK fs.ltx and shader files.", Path);
-		return nullptr;
+		if (_stricmp(File, "stub_default.xml") != 0)
+		{
+			Debug.fatal(DEBUG_INFO, "Cannot load shader XML from $game_shaders$: %s. Check the active fs.ltx and shader files.", Path);
+			return nullptr;
+		}
+		Msg("! Cannot load %s; using the embedded stub_default.xml", Path);
 	}
 
-	if (XMLBlendV2::IsVersion2(Parser))
+	if (!Loaded || XMLBlendV2::IsVersion2(Parser))
 	{
 		XMLBlendV2::Script Script;
 		xr_string Error;
-		if (!XMLBlendV2::Parse(Parser, File, Script, Error))
+		const bool Parsed = Loaded ? XMLBlendV2::Parse(Parser, File, Script, Error) : XMLBlendV2::ParseDefault(Script, Error);
+		if (!Parsed)
 		{
 			Debug.fatal(DEBUG_INFO, "%.900s", Error.c_str());
 			return nullptr;

@@ -51,10 +51,16 @@ if(NOT WIN32)
     list(APPEND XRR4_SRC_FILES "${CMAKE_CURRENT_SOURCE_DIR}/DirectXTexD3D11_macos.cpp")
 endif()
 
+set(stub_default_xml "${CMAKE_CURRENT_SOURCE_DIR}/../../../gamedata/shaders/d3d11/stub_default.xml")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${stub_default_xml}")
+file(READ "${stub_default_xml}" IXRAY_STUB_DEFAULT_XML)
+configure_file(StubDefaultXml.h.in StubDefaultXml.h @ONLY)
+
 add_library(xrRender_R4 SHARED ${XRR4_SRC_FILES})
 target_precompile_headers(xrRender_R4 PRIVATE "stdafx.h")
 
 # Include directories
+target_include_directories(xrRender_R4 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(xrRender_R4 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(xrRender_R4 PUBLIC "${IXRAY_SDK_INC}")
 

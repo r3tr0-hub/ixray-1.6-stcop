@@ -82,8 +82,19 @@ void SThunderboltCollection::load				(CInifile* pIni, CInifile* thunderbolts, co
 	int tb_count	= pIni->line_count(sect);
 	for (int tb_idx=0; tb_idx<tb_count; tb_idx++){
 		const char*		N, *V;
-		if (pIni->r_line(sect,tb_idx,&N,&V))
-			palette.push_back	(g_pGamePersistent->Environment().thunderbolt_description(*thunderbolts, N));
+		if (!pIni->r_line(sect, tb_idx, &N, &V))
+			continue;
+
+		if (Device.IsEditorMode())
+		{
+			const char* model = thunderbolts->r_string(N, "lightning_model");
+			if (!FS.exist(_game_meshes_, model))
+			{
+				Msg("! Editor weather: skipping thunderbolt [%s] in [%s], missing mesh '%s'", N, sect, model);
+				continue;
+			}
+		}
+		palette.push_back(g_pGamePersistent->Environment().thunderbolt_description(*thunderbolts, N));
 	}
 }
 SThunderboltCollection::~SThunderboltCollection	()
@@ -164,11 +175,18 @@ bool CEffect_Thunderbolt::RayPick(const Fvector& s, const Fvector& d, float& dis
 void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 {
 	VERIFY					(id.size());
+	SThunderboltCollection* selected = g_pGamePersistent->Environment().thunderbolt_collection(collection, id);
+	if (Device.IsEditorMode() && selected->palette.empty())
+	{
+		// Keep the configured collection in weather files even when its meshes are unavailable for preview.
+		next_lightning_time = Device.fTimeGlobal + _max(period, 1.f);
+		return;
+	}
 	state 		            = stWorking;
 	life_time	            = lt+Random.randF(-lt*0.5f,lt*0.5f);
     current_time            = 0.f;
 
-    current		            = g_pGamePersistent->Environment().thunderbolt_collection(collection, id)->GetRandomDesc(); VERIFY(current);
+    current		            = selected->GetRandomDesc(); VERIFY(current);
 
     Fmatrix XF,S;
     Fvector pos,dev;

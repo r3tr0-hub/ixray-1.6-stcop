@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "XMLBlendV2.h"
+#include "StubDefaultXml.h"
 #include "dxRenderDeviceRender.h"
 #include "blenders/Blender_Recorder.h"
 #include "../../xrCore/FormatParsers/XML/xrXMLParser.h"
@@ -347,6 +348,17 @@ namespace
 		Result.IsStaticBlend = Root->BoolAttribute("r1_static", false);
 		return ParseSet(Root, FileName, Result.Dynamic, &Result, Error);
 	}
+}
+
+bool XMLBlendV2::ParseDefault(Script& Result, xr_string& Error)
+{
+	tinyxml2::XMLDocument Document;
+	if (Document.Parse(StubDefaultXml) != tinyxml2::XML_SUCCESS)
+	{
+		Error = Document.ErrorStr();
+		return false;
+	}
+	return ParseRoot(Document.RootElement(), "embedded stub_default.xml", Result, Error);
 }
 
 bool XMLBlendV2::Parse(CXml& Parser, const char* FileName, Script& Result, xr_string& Error)

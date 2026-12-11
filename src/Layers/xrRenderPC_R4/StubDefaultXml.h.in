@@ -1,0 +1,3 @@
+#pragma once
+
+inline constexpr char StubDefaultXml[] = R"ixray(@IXRAY_STUB_DEFAULT_XML@)ixray";

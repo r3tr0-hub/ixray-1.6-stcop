@@ -7,6 +7,8 @@ on:
       - 'src/Editors/**'
       - 'src/Layers/xrRenderPC_R4/**'
       - 'src/xrCore/FormatParsers/XML/**'
+      - 'src/xrEngine/thunderbolt.cpp'
+      - 'gamedata/shaders/d3d11/stub_default.xml'
       - '.github/workflows/zep-sdk-x64.yml'
   workflow_dispatch:
 

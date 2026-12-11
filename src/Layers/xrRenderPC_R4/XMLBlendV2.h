@@ -35,6 +35,7 @@ namespace XMLBlendV2
 	};
 
 	bool IsVersion2(CXml& Parser);
+	bool ParseDefault(Script& Result, xr_string& Error);
 	bool Parse(CXml& Parser, const char* FileName, Script& Result, xr_string& Error);
 
 	ref_shader Compile(const Script& Source, const char* Textures);
