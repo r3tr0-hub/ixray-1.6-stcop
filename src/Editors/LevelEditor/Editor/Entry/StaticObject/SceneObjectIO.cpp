@@ -333,13 +333,14 @@ bool CSceneObject::LoadStream(IReader& F)
 std::shared_ptr<const xr_vector<u8>> CSceneObject::CaptureUndoPart(EScene& Owner, CMemoryWriter& Writer)
 {
 	const bool Plain = !m_CO_Flags.test(flMotion) && !m_Flags.test(flUseSurface);
-	if (Plain && UndoCapture.Name == FName && UndoCapture.Reference == m_ReferenceName &&
-		UndoCapture.ObjectFlags == m_CO_Flags.get() && UndoCapture.InstanceFlags == m_Flags.get() &&
-		memcmp(&UndoCapture.Position, &FPosition, sizeof(FPosition)) == 0 &&
-		memcmp(&UndoCapture.Rotation, &FRotation, sizeof(FRotation)) == 0 &&
-		memcmp(&UndoCapture.Scale, &FScale, sizeof(FScale)) == 0)
+	if (Plain)
 	{
-		if (auto Data = UndoCapture.Data.lock())
+		if (auto Data = UndoCapture.Data.lock(); Data && UndoCapture.Name == FName &&
+			UndoCapture.Reference == m_ReferenceName && UndoCapture.ObjectFlags == m_CO_Flags.get() &&
+			UndoCapture.InstanceFlags == m_Flags.get() &&
+			memcmp(&UndoCapture.Position, &FPosition, sizeof(FPosition)) == 0 &&
+			memcmp(&UndoCapture.Rotation, &FRotation, sizeof(FRotation)) == 0 &&
+			memcmp(&UndoCapture.Scale, &FScale, sizeof(FScale)) == 0)
 		{
 			return Data;
 		}

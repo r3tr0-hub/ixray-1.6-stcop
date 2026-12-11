@@ -359,3 +359,7 @@ View textures by channels and in GrayScale. Navigate via **Content Browser**
 ![4](https://github.com/user-attachments/assets/3d2fb5d7-7127-452d-b3f5-7f2fd1b5abc2)
 ![5](https://github.com/user-attachments/assets/35015a9c-650e-4880-818a-d97634b0dbf7)
 :::
+
+## Level backups
+
+Open **Preferences → Common → Level Backup** on the top toolbar. Set **Interval (minutes)** between 1 and 1440 or clear **Enabled** to turn off automatic backups. Changes are saved immediately. The default interval for a modified scene is three minutes. Disabling backups during a write lets the current part finish and discards the incomplete backup. Completed backups remain in the project folder.
