@@ -179,7 +179,7 @@ void CEffect_Thunderbolt::Bolt(shared_str id, float period, float lt)
 	if (Device.IsEditorMode() && selected->palette.empty())
 	{
 		// Keep the configured collection in weather files even when its meshes are unavailable for preview.
-		next_lightning_time = Device.fTimeGlobal + _max(period, 1.f);
+		next_lightning_time = Device.fTimeGlobal + std::max(period, 1.f);
 		return;
 	}
 	state 		            = stWorking;

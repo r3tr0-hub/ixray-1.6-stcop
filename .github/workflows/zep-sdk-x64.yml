@@ -4,13 +4,16 @@ on:
   push:
     branches: ['zep/sdk-large-scenes-20261211']
     paths:
-      - 'src/Editors/**'
-      - 'src/Layers/xrRenderPC_R4/**'
-      - 'src/xrCore/FormatParsers/XML/**'
-      - 'src/xrEngine/thunderbolt.cpp'
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
       - 'gamedata/shaders/d3d11/stub_default.xml'
       - '.github/workflows/zep-sdk-x64.yml'
   workflow_dispatch:
+
+concurrency:
+  group: zep-sdk-native-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
