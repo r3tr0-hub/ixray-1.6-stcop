@@ -5,6 +5,8 @@ on:
     branches: ['zep/sdk-large-scenes-20261211']
     paths:
       - 'src/Editors/**'
+      - 'src/Layers/xrRenderPC_R4/**'
+      - 'src/xrCore/FormatParsers/XML/**'
       - '.github/workflows/zep-sdk-x64.yml'
   workflow_dispatch:
 
@@ -54,6 +56,18 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash
           "LevelEditor.exe built from $env:GITHUB_SHA, SHA-256 $hash, loader exit $($p.ExitCode)" >> $env:GITHUB_STEP_SUMMARY
           Write-Host "SDK loader smoke passed. CPU loader, DLL imports and argument parsing reached the expected exit."
+      - name: Collect matching import library for the installed shader test
+        shell: pwsh
+        run: |
+          $core = @(Get-ChildItem build/editor -Filter xrCore.lib -Recurse -File | Where-Object { $_.FullName -match 'RelWithDebInfo' })
+          if ($core.Count -ne 1) { throw "Expected one RelWithDebInfo xrCore.lib, found $($core.Count)" }
+          $dev = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/zep-probe-libs"
+          Copy-Item -LiteralPath $core[0].FullName -Destination $dev.FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zep-sdk-probe-libs-${{ github.sha }}
+          path: ${{ runner.temp }}/zep-probe-libs/xrCore.lib
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: zep-sdk-binaries-${{ github.sha }}

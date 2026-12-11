@@ -21,13 +21,6 @@ CXMLBlend::CXMLBlend(const char* FileName)
 	memcpy(File, FixedName, sizeof(FixedName));
 
 	pCompiler = new CBlender_Compile();
-	xr_string ValidDir = RImplementation.getShaderPath();
-	if (ValidDir.ends_with('\\'))
-	{
-		ValidDir.pop_back();
-	}
-
-	Parser.Load(_game_shaders_, ValidDir.c_str(), File);
 	pCompiler->detail_texture = nullptr;
 	pCompiler->detail_scaler = nullptr;
 }
@@ -39,13 +32,33 @@ CXMLBlend::~CXMLBlend()
 
 ref_shader CXMLBlend::Compile(const char* Texture)
 {
+	xr_string ValidDir = RImplementation.getShaderPath();
+	if (ValidDir.ends_with('\\'))
+	{
+		ValidDir.pop_back();
+	}
+
+	if (!Parser.Load(_game_shaders_, ValidDir.c_str(), File) || !Parser.GetRoot())
+	{
+		string_path Path;
+		const auto* Entry = FS.exist(Path, _game_shaders_, Parser.m_xml_file_name);
+		if (Entry && Entry->vfs == u32(-1) && Entry->wrap)
+		{
+			Msg("! Shader XML loose addon source: %s", Entry->wrap);
+		}
+
+		Debug.fatal(DEBUG_INFO, "Cannot load shader XML from $game_shaders$: %s. Check the active SDK fs.ltx and shader files.", Path);
+		return nullptr;
+	}
+
 	if (XMLBlendV2::IsVersion2(Parser))
 	{
 		XMLBlendV2::Script Script;
 		xr_string Error;
 		if (!XMLBlendV2::Parse(Parser, File, Script, Error))
 		{
-			FATAL(Error.c_str());
+			Debug.fatal(DEBUG_INFO, "%.900s", Error.c_str());
+			return nullptr;
 		}
 		return XMLBlendV2::Compile(Script, Texture);
 	}

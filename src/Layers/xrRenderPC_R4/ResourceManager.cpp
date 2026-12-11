@@ -383,9 +383,6 @@ ref_shader CResourceManager::_Compile(const char* s_shader, const char* s_textur
 	if (ref_shader pShader = _cpp_Create(s_shader, s_textures, s_constants, s_matrices))
 		return pShader;
 
-	if (!CXMLBlend::Check("stub_default"))
-		FATAL("Can't find stub_default.xml");
-
 	return xr_make_unique<CXMLBlend>("stub_default")->Compile(s_textures);
 }
 
