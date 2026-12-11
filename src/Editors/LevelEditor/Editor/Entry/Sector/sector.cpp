@@ -574,12 +574,15 @@ void CSector::SaveLTX(CInifile& ini, const char* sect_name)
 
 bool CSector::LoadStream(IReader& F)
 {
-	u16 version = 0;
-
-	char buf[1024];
-	R_ASSERT(F.r_chunk(SECTOR_CHUNK_VERSION,&version));
-	if( version!=0x0011 ){
-		ELog.Msg( mtError, "CSector: Unsupported version.");
+	if (F.find_chunk(SECTOR_CHUNK_VERSION) != sizeof(u16))
+	{
+		ELog.Msg(mtError, "CSector: Missing or invalid version chunk.");
+		return false;
+	}
+	const u16 Version = F.r_u16();
+	if (Version != 0x0011 && Version != SECTOR_VERSION)
+	{
+		ELog.Msg(mtError, "CSector: Unsupported version 0x%04x.", unsigned(Version));
 		return false;
 	}
 
@@ -609,6 +612,7 @@ bool CSector::LoadStream(IReader& F)
 	if (sector_items.empty()) return false;
 
 	m_Flags.set(flNeedUpdateVolume,true);
+	IsLoaded = true;
 	return true;
 }
 

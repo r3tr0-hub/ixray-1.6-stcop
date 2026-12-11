@@ -7,6 +7,8 @@ class ESceneCustomOTool:
 	public ESceneToolBase
 {
 	typedef ESceneToolBase inherited;
+	ObjectList SelectedInOrder;
+	void UpdateSelection(CCustomObject* Object, bool Selected, bool MakeLast = true);
 protected:
 	ObjectList			m_Objects;
 	
@@ -96,7 +98,7 @@ public:
 	virtual CCustomObject* CreateObject			(LPVOID data, const char* name)=0;
 
 	virtual int			MultiRenameObjects		();
-	void				OnSelected				(CCustomObject* object);
+	void OnSelected(CCustomObject* Object);
 	virtual const CCustomObject* LastSelected			() const;
 
 	virtual class ESceneCustomOTool* CastObjectTool() {return this;}

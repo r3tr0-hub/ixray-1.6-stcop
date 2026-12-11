@@ -9,6 +9,7 @@ class CLevelPreferences :
 
 	void OnEnabledChange(PropValue* prop);
 	void OnReadonlyChange(PropValue* prop);
+	void OnBackupChange(PropValue* prop);
 
 protected:
 	virtual void Load();

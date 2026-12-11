@@ -97,6 +97,18 @@ void CLevelPreferences::Load()
 		GetSafe(*windows, "log_clear_in_pie", UILogForm::bClearInPIE);
 	}
 
+	if (const auto* backup = GetObjectSafe(JSONData, "level_backup"))
+	{
+		GetSafe(*backup, "enabled", g_LevelAutoBackup.Enabled);
+		auto minutes = backup->find("interval_minutes");
+		if (minutes != backup->end() && minutes->is_number_integer() &&
+			*minutes >= 1 && *minutes <= CLevelAutoBackup::MaxIntervalMinutes)
+		{
+			g_LevelAutoBackup.IntervalMinutes = minutes->get<int>();
+		}
+		g_LevelAutoBackup.ResetSchedule();
+	}
+
 	if (const auto* partition = GetObjectSafe(JSONData, "world_partition"))
 	{
 		bool PartitionEnabled = GWorldPartition.IsEnabled();
@@ -200,6 +212,10 @@ void CLevelPreferences::Save()
 	JSONData["gizmo"]["matrixmode"] = imManipulator.MatrixMode;
 	JSONData["windows"] = CEditorWndStates::Get().Save();
 	JSONData["windows"]["log_clear_in_pie"] = UILogForm::bClearInPIE;
+	JSONData["level_backup"] = {
+		{"enabled", g_LevelAutoBackup.Enabled},
+		{"interval_minutes", g_LevelAutoBackup.IntervalMinutes}
+	};
 	JSONData["world_partition"]["enabled"] = GWorldPartition.IsEnabled();
 	JSONData["world_partition"]["unload_disabled"] = GWorldPartition.UnloadDisabled;
 	JSONData["world_partition"]["stream_around_camera"] = GWorldPartition.StreamAroundCamera;
@@ -256,9 +272,21 @@ void CLevelPreferences::OnReadonlyChange(PropValue* prop)
 	ExecCommand				(COMMAND_READONLY_TARGET,prop->tag,M->IsForceReadonly());
 }
 
+void CLevelPreferences::OnBackupChange(PropValue*)
+{
+	g_LevelAutoBackup.ResetSchedule();
+	SaveConfig();
+}
+
 void CLevelPreferences::FillProp(PropItemVec& items)
 {
 	inherited::FillProp	(items);
+
+	auto* enabled = PHelper().CreateBool(items, "Common\\Level Backup\\Enabled", &g_LevelAutoBackup.Enabled);
+	enabled->OnChangeEvent.bind(this, &CLevelPreferences::OnBackupChange);
+	auto* interval = PHelper().CreateNumeric(items, "Common\\Level Backup\\Interval (minutes)",
+		&g_LevelAutoBackup.IntervalMinutes, 1, CLevelAutoBackup::MaxIntervalMinutes);
+	interval->OnChangeEvent.bind(this, &CLevelPreferences::OnBackupChange);
 
 	PHelper().CreateBool(items, "Experimental\\LOD\\Use MU LODs (4-level)", &UseMULODs);
 	PHelper().CreateBool(items, "Experimental\\LOD\\Disable Billboard LOD", &DisableBillboardLOD);

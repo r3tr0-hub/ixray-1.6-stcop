@@ -209,7 +209,21 @@ bool EScene::Redo()
 
 void EScene::CaptureUndoState(CUndoJournal::State& Parts)
 {
+	PROF_EVENT("EScene::CaptureUndoState")
 	CMemoryWriter Writer;
+
+	// Compare the writer directly with the previous snapshot before allocating
+	// another blob. A populated detail grid can occupy tens of megabytes.
+	auto AddWrittenPart = [&](u32 Key, const shared_str& Name)
+	{
+		auto Data = UndoJournal.Find(Key, Name);
+		if (!Data || Data->size() != Writer.size() ||
+			(Writer.size() != 0 && memcmp(Data->data(), Writer.pointer(), Writer.size()) != 0))
+		{
+			Data = CUndoJournal::MakeBlob(Writer);
+		}
+		Parts.push_back({Key, Name, std::move(Data)});
+	};
 
 	Writer.open_chunk(UndoChunkLevelOptions);
 	m_LevelOp.Save(Writer);
@@ -223,7 +237,7 @@ void EScene::CaptureUndoState(CUndoJournal::State& Parts)
 	}
 	Writer.close_chunk();
 
-	CUndoJournal::Add(Parts, UndoLevelKey, shared_str(), Writer);
+	AddWrittenPart(UndoLevelKey, shared_str());
 
 	for (auto& [ToolID, ToolPtr] : m_SceneTools)
 	{
@@ -237,12 +251,12 @@ void EScene::CaptureUndoState(CUndoJournal::State& Parts)
 		if (OTool == nullptr)
 		{
 			ToolPtr->SaveStream(Writer);
-			CUndoJournal::Add(Parts, u32(ToolID), shared_str(), Writer);
+			AddWrittenPart(u32(ToolID), shared_str());
 			continue;
 		}
 
 		OTool->SaveToolStream(Writer);
-		CUndoJournal::Add(Parts, u32(ToolID), shared_str(), Writer);
+		AddWrittenPart(u32(ToolID), shared_str());
 
 		for (CCustomObject* Object : OTool->GetObjects())
 		{
@@ -251,9 +265,17 @@ void EScene::CaptureUndoState(CUndoJournal::State& Parts)
 				continue;
 			}
 
-			Writer.clear();
-			SaveObjectStream(Object, Writer);
-			CUndoJournal::Add(Parts, u32(ToolID), Object->GetName(), Writer);
+			if (Object->FClassID == OBJCLASS_SCENEOBJECT && typeid(*Object) == typeid(CSceneObject))
+			{
+				auto* Instance = static_cast<CSceneObject*>(Object);
+				Parts.push_back({u32(ToolID), Object->FName, Instance->CaptureUndoPart(*this, Writer)});
+			}
+			else
+			{
+				Writer.clear();
+				SaveObjectStream(Object, Writer);
+				AddWrittenPart(u32(ToolID), Object->FName);
+			}
 		}
 	}
 }

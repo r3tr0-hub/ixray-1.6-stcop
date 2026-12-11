@@ -23,17 +23,30 @@ ObjectList*	ESceneCustomOTool::GetSnapList()
 
 bool ESceneCustomOTool::_AppendObject(CCustomObject* object)
 {
-    m_Objects.push_back(object);
-    object->FParentTools = this;
-    return true;
+	m_Objects.push_back(object);
+	object->FParentTools = this;
+	object->InObjectTool = true;
+	const bool SavedLast = object->m_RT_Flags.test(CCustomObject::flRT_SelectedLast);
+	object->m_RT_Flags.set(CCustomObject::flRT_SelectedLast, false);
+	if (!object->Visible())
+	{
+		object->ClearSelection();
+	}
+	else if (object->Selected())
+	{
+		UpdateSelection(object, true, SavedLast);
+	}
+	return true;
 }
 
 
 bool ESceneCustomOTool::_RemoveObject(CCustomObject* object)
 {
-    object->OnSceneRemove();
+	object->OnSceneRemove();
+	UpdateSelection(object, false);
+	object->InObjectTool = false;
 	m_Objects.remove(object);
-    return false;
+	return false;
 }
 
 
@@ -44,6 +57,8 @@ void ESceneCustomOTool::Clear(bool bInternal)
 	for (ObjectIt it=m_Objects.begin(); it!=m_Objects.end(); it++)
     {
     	(*it)->OnSceneRemove();
+		UpdateSelection(*it, false);
+		(*it)->InObjectTool = false;
     	xr_delete(*it);
     }
     m_Objects.clear();
@@ -142,21 +157,36 @@ void ESceneCustomOTool::OnObjectRemove(CCustomObject* O, bool bDeleting)
 
 void ESceneCustomOTool::SelectObjects(bool flag)
 {
-    if (!IsLoaded)
-        return;
+	if (!IsLoaded)
+	{
+		return;
+	}
 
-    xr_parallel_foreach
-    (
-        m_Objects.begin(),
-        m_Objects.end(),
-        [flag](CCustomObject* Obj)
-        {
-            if (Obj->Visible())
-                Obj->Select(flag);
-        }
-    );
+	if (!flag && FClassID == OBJCLASS_SCENEOBJECT)
+	{
+		// Static objects have no selectable children. Only selected instances can change.
+		for (auto It = SelectedInOrder.begin(); It != SelectedInOrder.end();)
+		{
+			CCustomObject* Object = *It++;
+			if (Object->Visible())
+			{
+				Object->Select(false);
+			}
+		}
+	}
+	else
+	{
+		// Select may also update child objects and UI state. Keep scene-list order.
+		for (CCustomObject* Object : m_Objects)
+		{
+			if (Object->Visible())
+			{
+				Object->Select(flag);
+			}
+		}
+	}
 
-    EContext.UI->RedrawScene		();
+	EContext.UI->RedrawScene		();
 }
 
 void ESceneCustomOTool::RemoveSelection()
@@ -448,25 +478,51 @@ int ESceneCustomOTool::MultiRenameObjects()
     return cnt;
 }
 
-void ESceneCustomOTool::OnSelected(CCustomObject* object)
+void ESceneCustomOTool::OnSelected(CCustomObject* Object)
 {
-    for (ObjectIt o_it=m_Objects.begin(); o_it!=m_Objects.end(); ++o_it)
-    {
-    	CCustomObject* obj	= *o_it;
-    	obj->m_RT_Flags.set(CCustomObject::flRT_SelectedLast, false);
+	if (Object->InObjectTool && Object->FParentTools == this)
+	{
+		UpdateSelection(Object, Object->Selected());
 	}
-    object->m_RT_Flags.set(CCustomObject::flRT_SelectedLast, true);
+}
+
+void ESceneCustomOTool::UpdateSelection(CCustomObject* Object, bool Selected, bool MakeLast)
+{
+	if (Selected == Object->SelectionEntry.has_value())
+	{
+		return;
+	}
+
+	CCustomObject* Previous = SelectedInOrder.empty() ? nullptr : SelectedInOrder.back();
+	if (Selected)
+	{
+		// On LTX load, retain the saved anchor even if more selected objects follow it.
+		const auto Position = MakeLast ? SelectedInOrder.end() : SelectedInOrder.begin();
+		Object->SelectionEntry = SelectedInOrder.insert(Position, Object);
+	}
+	else
+	{
+		SelectedInOrder.erase(*Object->SelectionEntry);
+		Object->SelectionEntry.reset();
+	}
+
+	CCustomObject* Current = SelectedInOrder.empty() ? nullptr : SelectedInOrder.back();
+	if (Previous != Current)
+	{
+		if (Previous)
+		{
+			Previous->m_RT_Flags.set(CCustomObject::flRT_SelectedLast, false);
+		}
+		if (Current)
+		{
+			Current->m_RT_Flags.set(CCustomObject::flRT_SelectedLast, true);
+		}
+	}
 }
 
 const CCustomObject* ESceneCustomOTool::LastSelected() const
 {
-    for (ObjectList::const_iterator o_it=m_Objects.begin(); o_it!=m_Objects.end(); ++o_it)
-    {
-    	const CCustomObject* obj	= *o_it;
-    	if(obj->m_RT_Flags.test(CCustomObject::flRT_SelectedLast))
-        	return obj;
-	}
-    return NULL;
+	return SelectedInOrder.empty() ? nullptr : SelectedInOrder.back();
 }
 
 ESceneCustomOTool::ETestResult ESceneCustomOTool::TestSelectedObjectsFlag(size_t Flag) const

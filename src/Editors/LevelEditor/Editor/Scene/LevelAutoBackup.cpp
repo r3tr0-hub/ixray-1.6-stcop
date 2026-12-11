@@ -34,8 +34,32 @@ void CLevelAutoBackup::EndToolWidgets() const
 	ImGui::EndDisabled();
 }
 
+void CLevelAutoBackup::ResetSchedule()
+{
+	NextTicks = 0;
+	if (!Enabled)
+	{
+		Requested = false;
+		DiscardAfterTool = Busy;
+	}
+}
+
 void CLevelAutoBackup::Update()
 {
+	if (DiscardAfterTool)
+	{
+		// Let the current writer release its tool before removing the incomplete copy.
+		if (ToolSaved)
+		{
+			Cancel();
+		}
+		return;
+	}
+	if (!Enabled)
+	{
+		return;
+	}
+
 	const u64 Now = SDL_GetTicks();
 	// The game of Play In Editor changes the objects the backup reads
 	if (Scene->IsPlayInEditor())
@@ -82,7 +106,7 @@ void CLevelAutoBackup::Update()
 
 	if (NextTicks == 0)
 	{
-		NextTicks = Now + IntervalMs;
+		NextTicks = Now + IntervalMs();
 		return;
 	}
 
@@ -93,7 +117,7 @@ void CLevelAutoBackup::Update()
 
 	if (!IsNeeded())
 	{
-		NextTicks = Now + IntervalMs;
+		NextTicks = Now + IntervalMs();
 		return;
 	}
 
@@ -122,8 +146,9 @@ void CLevelAutoBackup::Cancel()
 	std::error_code Error;
 	std::filesystem::remove_all(PartPrefix.c_str(), Error);
 
-	NextTicks = SDL_GetTicks() + RetryMs;
-	Msg("~ Level backup cancelled: the scene changed while it was written");
+	NextTicks = Enabled && !DiscardAfterTool ? SDL_GetTicks() + RetryMs : 0;
+	DiscardAfterTool = false;
+	Msg("~ Level backup cancelled");
 }
 
 bool CLevelAutoBackup::IsNeeded() const
@@ -212,7 +237,7 @@ void CLevelAutoBackup::Finish(u64 Now)
 
 	Busy = false;
 	SavedModifyCount = StartModifyCount;
-	NextTicks = Now + IntervalMs;
+	NextTicks = Now + IntervalMs();
 
 	RemoveOldBackups();
 

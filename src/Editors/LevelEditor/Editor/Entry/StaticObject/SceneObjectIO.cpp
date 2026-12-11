@@ -330,6 +330,32 @@ bool CSceneObject::LoadStream(IReader& F)
     return LoadReference();
 }
 
+std::shared_ptr<const xr_vector<u8>> CSceneObject::CaptureUndoPart(EScene& Owner, CMemoryWriter& Writer)
+{
+	const bool Plain = !m_CO_Flags.test(flMotion) && !m_Flags.test(flUseSurface);
+	if (Plain && UndoCapture.Name == FName && UndoCapture.Reference == m_ReferenceName &&
+		UndoCapture.ObjectFlags == m_CO_Flags.get() && UndoCapture.InstanceFlags == m_Flags.get() &&
+		memcmp(&UndoCapture.Position, &FPosition, sizeof(FPosition)) == 0 &&
+		memcmp(&UndoCapture.Rotation, &FRotation, sizeof(FRotation)) == 0 &&
+		memcmp(&UndoCapture.Scale, &FScale, sizeof(FScale)) == 0)
+	{
+		if (auto Data = UndoCapture.Data.lock())
+		{
+			return Data;
+		}
+	}
+
+	Writer.clear();
+	Owner.SaveObjectStream(this, Writer);
+	auto Data = CUndoJournal::MakeBlob(Writer);
+	if (Plain)
+	{
+		UndoCapture = {FName, m_ReferenceName, m_CO_Flags.get(), m_Flags.get(),
+			FPosition, FRotation, FScale, Data};
+	}
+	return Data;
+}
+
 void CSceneObject::SaveStream(IWriter& F)
 {
 	CCustomObject::SaveStream(F);

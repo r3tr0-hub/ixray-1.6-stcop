@@ -1,5 +1,7 @@
 #pragma once
 
+class EScene;
+
 class CSceneObject : 
 	public CCustomObject
 {
@@ -28,6 +30,21 @@ private:
 	// options
     Flags32			m_Flags;
 
+	// The inputs written by CCustomObject::SaveStream and CSceneObject::SaveStream
+	// when there is no animation or per-instance material data.
+	struct SUndoCapture
+	{
+		shared_str Name;
+		shared_str Reference;
+		u32 ObjectFlags = 0;
+		u32 InstanceFlags = 0;
+		Fvector Position;
+		Fvector Rotation;
+		Fvector Scale;
+		std::weak_ptr<const xr_vector<u8>> Data;
+	};
+	SUndoCapture UndoCapture;
+
 	// Per-object surface settings kept while the reference is not loaded
 	struct SSurfaceOverride
 	{
@@ -52,6 +69,7 @@ private:
 	// Loads the reference now or leaves it to world partition streaming
 	bool			LoadReference			();
 public:
+	std::shared_ptr<const xr_vector<u8>> CaptureUndoPart(EScene& Owner, CMemoryWriter& Writer);
 	IC bool			IsReferencePending		() const { return ReferencePending; }
 	// World bounds whether the reference is loaded or streamed out
 	bool			GetStreamBox			(Fbox& Box);

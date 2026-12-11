@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include <chrono>
 
  TUI_ControlObjectAdd::TUI_ControlObjectAdd(int st, int act, ESceneToolBase* parent):TUI_CustomControl(st,act,parent)
 {
@@ -7,6 +8,12 @@
 bool  TUI_ControlObjectAdd::Start(TShiftState Shift)
 {
    if (Shift==ssRBOnly){ ExecCommand(COMMAND_SHOWCONTEXTMENU,OBJCLASS_SCENEOBJECT); return false;}
+	PROF_EVENT("Static object Add")
+	static const bool LogTimings = strstr(Core.Params, "-le_add_timings") != nullptr;
+	using Clock = std::chrono::steady_clock;
+	using Milliseconds = std::chrono::duration<double, std::milli>;
+	const auto Started = LogTimings ? Clock::now() : Clock::time_point{};
+
     UIObjectTool* fraObject = (UIObjectTool*)parent_tool->pForm; VERIFY(fraObject);
 	Fvector p,n;
 
@@ -15,6 +22,7 @@ bool  TUI_ControlObjectAdd::Start(TShiftState Shift)
 		return false;
 	}
 
+	const auto Picked = LogTimings ? Clock::now() : Clock::time_point{};
     { // pick already executed (see top)
 		ESceneObjectTool* ot = smart_cast<ESceneObjectTool*>(parent_tool);
     	const char* N;
@@ -60,8 +68,25 @@ bool  TUI_ControlObjectAdd::Start(TShiftState Shift)
         }
         obj->MoveTo(p,n);
 
+		const auto BeforeSelection = LogTimings ? Clock::now() : Clock::time_point{};
         Scene->SelectObjects(false,OBJCLASS_SCENEOBJECT);
+		const auto BeforeAppend = LogTimings ? Clock::now() : Clock::time_point{};
         Scene->AppendObject( obj );
+		const auto Appended = LogTimings ? Clock::now() : Clock::time_point{};
+		if (LogTimings)
+		{
+			// Input is handled while drawing the UI, after the current viewport image was rendered.
+			// The next redraw callback runs after the following presentation on the UI thread.
+			EContext.UI->CommandList[TUI::ECommandListID::NextFrame].push_back(
+				[Started, Picked, BeforeSelection, BeforeAppend, Appended]()
+				{
+					const auto AfterRedraw = Clock::now();
+					Msg("* LE_ADD_TIMING pick_ms=%.3f setup_ms=%.3f deselect_ms=%.3f append_ms=%.3f next_redraw_ms=%.3f",
+						Milliseconds(Picked - Started).count(), Milliseconds(BeforeSelection - Picked).count(),
+						Milliseconds(BeforeAppend - BeforeSelection).count(), Milliseconds(Appended - BeforeAppend).count(),
+						Milliseconds(AfterRedraw - Started).count());
+				});
+		}
         if (Shift&ssCtrl) 
         	ExecCommand(COMMAND_SHOW_PROPERTIES);
         if (!(Shift&ssAlt)) 

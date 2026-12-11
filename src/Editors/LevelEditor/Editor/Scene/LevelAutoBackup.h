@@ -16,7 +16,10 @@ public:
 	// incomplete copy
 	void Cancel();
 	// Backup as soon as the scene can be read, when it has unsaved changes
-	void RequestNow() { Requested = true; }
+	void RequestNow() { Requested = Enabled; }
+
+	// Main thread, after loading or editing the backup preferences.
+	void ResetSchedule();
 
 	bool IsBusy() const { return Busy; }
 	bool IsToolLocked(ObjClassID ID) const { return Busy && LockedTool == ID; }
@@ -27,7 +30,9 @@ public:
 	void BeginToolWidgets() const;
 	void EndToolWidgets() const;
 
-	u32 IntervalMs = 3 * 60 * 1000;
+	static constexpr int MaxIntervalMinutes = 24 * 60;
+	bool Enabled = true;
+	int IntervalMinutes = 3;
 	// Next try after a cancel
 	u32 RetryMs = 10 * 1000;
 	// Backups kept per level
@@ -40,6 +45,7 @@ private:
 		ESceneToolBase* Tool = nullptr;
 	};
 
+	u64 IntervalMs() const { return u64(IntervalMinutes) * 60 * 1000; }
 	bool IsNeeded() const;
 	bool CanStart() const;
 	void Start(u64 Now);
@@ -56,6 +62,7 @@ private:
 
 	bool Busy = false;
 	bool Requested = false;
+	bool DiscardAfterTool = false;
 	ObjClassID LockedTool = OBJCLASS_DUMMY;
 	xr_vector<PendingTool> Pending;
 

@@ -241,6 +241,11 @@ public:
 private:
 	virtual void    OnDrawUI();
 private:
+	friend class ESceneCustomOTool;
+	bool InObjectTool = false;
+	xr_optional<ObjectIt> SelectionEntry;
+	void ClearSelection();
+
 	int m_ButtonId;
 	float m_FromTime;
 	float m_ToTime;

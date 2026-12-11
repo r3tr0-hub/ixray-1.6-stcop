@@ -64,27 +64,39 @@ void CCustomObject::OnUpdateTransform()
 
 void CCustomObject::Select( int flag )
 {
-    if (Visible() && (!!m_RT_Flags.is(flRT_Selected) != flag))
-    {
-        m_RT_Flags.set(flRT_Selected, (flag == -1) ? (m_RT_Flags.is(flRT_Selected) ? false : true) : flag);
-        //UI->RedrawScene		();
-        ExecCommand(COMMAND_UPDATE_PROPERTIES);
+	if (Visible() && (!!m_RT_Flags.is(flRT_Selected) != flag))
+	{
+		m_RT_Flags.set(flRT_Selected, (flag == -1) ? (m_RT_Flags.is(flRT_Selected) ? false : true) : flag);
+		if (FParentTools)
+		{
+			FParentTools->OnSelected(this);
+		}
+		ExecCommand(COMMAND_UPDATE_PROPERTIES);
+	}
+}
 
-        if (FParentTools)
-        {
-            FParentTools->OnSelected(this);
-        }
-    }
+void CCustomObject::ClearSelection()
+{
+	if (Selected())
+	{
+		m_RT_Flags.set(flRT_Selected, false);
+		if (FParentTools)
+		{
+			FParentTools->OnSelected(this);
+		}
+	}
 }
 
 void CCustomObject::Show( bool flag )
 {
 	m_RT_Flags.set	   	(flRT_Visible,flag);
 
-    if (!m_RT_Flags.is(flRT_Visible)) 
-    	m_RT_Flags.set(flRT_Selected, false);
-        
-    EContext.UI->RedrawScene();
+	if (!flag)
+	{
+		ClearSelection();
+	}
+
+	EContext.UI->RedrawScene();
 };
 
 void CCustomObject::SetRegionDisabled(bool flag)
@@ -92,7 +104,9 @@ void CCustomObject::SetRegionDisabled(bool flag)
 	m_RT_Flags.set(flRT_RegionDisabled, flag);
 
 	if (flag)
-		m_RT_Flags.set(flRT_Selected, false);
+	{
+		ClearSelection();
+	}
 }
 
 void CCustomObject::Lock( bool flag )

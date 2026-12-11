@@ -707,6 +707,7 @@ void UIObjectList::AppendNodeRows(Folder& F, Node& N, int Depth, bool Filtering)
 
 void UIObjectList::Rebuild()
 {
+	PROF_EVENT("UIObjectList::Rebuild")
 	NeedRebuild = false;
 	Folders.clear();
 	Rows.clear();
@@ -757,10 +758,14 @@ void UIObjectList::Rebuild()
 			{
 				// A sector holds meshes; list each owning object once
 				ObjectList Members;
+				xr_hash_set<CSceneObject*> Seen;
 				for (const CSectorItem& Item : Sector->GetItems())
 				{
-					if (Item.GetSceneObject() && std::find(Members.begin(), Members.end(), Item.GetSceneObject()) == Members.end())
-						Members.push_back(Item.GetSceneObject());
+					CSceneObject* Owner = Item.GetSceneObject();
+					if (Owner && Seen.insert(Owner).second)
+					{
+						Members.push_back(Owner);
+					}
 				}
 				SortObjects(Members);
 				for (CCustomObject* Member : Members)

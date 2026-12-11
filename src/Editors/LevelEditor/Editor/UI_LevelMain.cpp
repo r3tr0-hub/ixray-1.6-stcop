@@ -1542,12 +1542,24 @@ bool ScenePickObjectGeometry(Fvector& hitpoint, const Fvector& start, const Fvec
 	   OBJCLASS_TERRAIN
 	};
 
+	// An explicit list is shared by the tools; RayPickObject ignores the class filter for it.
+	if (ObjectList* SnapList = Scene->GetSnapList(false))
+	{
+		SRayPickInfo Hit;
+		if (!Scene->RayPickObject(Hit.inf.range, start, direction, OBJCLASS_DUMMY, &Hit, SnapList))
+		{
+			return false;
+		}
+		RetrieveSceneObjPointAndNormal(hitpoint, hitnormal, Hit, bSnap);
+		return true;
+	}
+
 	xr_optional<SRayPickInfo> Hits;
 
 	for (ESceneItemsGuids objClass : ObjClasses)
 	{
 		SRayPickInfo currentInfo;
-		if (Scene->RayPickObject(currentInfo.inf.range, start, direction, objClass, &currentInfo, Scene->GetSnapList(false)))
+		if (Scene->RayPickObject(currentInfo.inf.range, start, direction, objClass, &currentInfo, nullptr))
 		{
 			if (!Hits || currentInfo.inf.range < Hits->inf.range)
 			{
