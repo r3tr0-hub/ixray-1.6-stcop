@@ -4,6 +4,7 @@ on:
     branches: ['zep/sdk-large-scenes-20261211']
     paths:
       - 'util/zep-installer/**'
+      - 'rawdata/level_imgui_default.ini'
       - '.github/workflows/zep-sdk-installer.yml'
       - 'src/**'
       - 'cmake/**'

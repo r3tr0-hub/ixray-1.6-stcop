@@ -43,6 +43,51 @@ Function CheckDestination
   Empty:
 FunctionEnd
 
+Function OfferMissingRuntimes
+  IfSilent Done
+  ; Both EXEs are AMD64. The NSIS process itself is 32-bit.
+  ${DisableX64FSRedirection}
+  StrCpy $0 0
+  ${IfNot} ${FileExists} "$SYSDIR\vcruntime140.dll"
+  ${OrIfNot} ${FileExists} "$SYSDIR\vcruntime140_1.dll"
+  ${OrIfNot} ${FileExists} "$SYSDIR\msvcp140.dll"
+  ${OrIfNot} ${FileExists} "$SYSDIR\msvcp140_1.dll"
+  ${OrIfNot} ${FileExists} "$SYSDIR\msvcp140_atomic_wait.dll"
+  ${OrIfNot} ${FileExists} "$SYSDIR\concrt140.dll"
+  ${OrIfNot} ${FileExists} "$SYSDIR\vcomp140.dll"
+    StrCpy $0 1
+  ${EndIf}
+  StrCpy $1 0
+  IfFileExists "$SYSDIR\vulkan-1.dll" +2
+    StrCpy $1 1
+  ${EnableX64FSRedirection}
+
+  ${If} $0 == 1
+    SetRegView 64
+    ReadRegDWORD $2 HKLM "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Installed"
+    SetRegView 32
+    ${If} $2 == 1
+      StrCpy $2 "Не хватает файлов установленного Microsoft Visual C++ x64. Открыть установщик Microsoft для восстановления?"
+    ${Else}
+      StrCpy $2 "Для запуска редактора и компилятора требуется Microsoft Visual C++ x64. Открыть его установщик?"
+    ${EndIf}
+    MessageBox MB_YESNO|MB_ICONQUESTION "$2" IDNO Vulkan
+    ClearErrors
+    ExecShellWait "open" "$INSTDIR\redistributables\VC_redist.x64.exe"
+    IfErrors 0 Vulkan
+    MessageBox MB_OK|MB_ICONINFORMATION "Установщик Microsoft можно открыть из папки redistributables."
+  ${EndIf}
+  Vulkan:
+  ${If} $1 == 1
+    MessageBox MB_YESNO|MB_ICONQUESTION "Для запуска редактора и компилятора требуется Vulkan Runtime x64. Открыть установщик LunarG?" IDNO Done
+    ClearErrors
+    ExecShellWait "open" "$INSTDIR\redistributables\VulkanRT-X64-1.4.363.0-Installer.exe"
+    IfErrors 0 Done
+    MessageBox MB_OK|MB_ICONINFORMATION "Установщик Vulkan Runtime можно открыть из папки redistributables."
+  ${EndIf}
+  Done:
+FunctionEnd
+
 Section
   ; Silent installs also need the destination check.
   Call CheckDestination
@@ -64,6 +109,7 @@ Section
   CreateShortcut "$INSTDIR\Level Editor.lnk" "$INSTDIR\bin\LevelEditor.exe"
   CreateShortcut "$INSTDIR\Level Builder.lnk" "$INSTDIR\utilities\bin\xrLevelBuilder.exe" "-fsltx fs.ltx"
   IfErrors LinksFailed
+  Call OfferMissingRuntimes
   Goto Finish
   FilesFailed:
     SetErrorLevel 1

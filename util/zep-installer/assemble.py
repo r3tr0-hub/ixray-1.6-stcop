@@ -117,6 +117,7 @@ def pack():
     PAYLOAD.mkdir()
     unpack("editors-cop.zip", PAYLOAD, lambda n: not n.startswith("bin/"))
     add_cop_baseline()
+    copy(REPO / "rawdata/level_imgui_default.ini", PAYLOAD / "rawdata/level_imgui_default.ini")
     unpack("utilities.zip", PAYLOAD / "utilities", lambda n: n.startswith("bin/"))
     with ZipFile(CACHE / "plugins.zip") as archive:
         maya = PAYLOAD / "DCC" / "Maya"

@@ -51,6 +51,10 @@ foreach ($File in (Get-ChildItem -LiteralPath $Payload -Recurse -File -Force)) {
     }
     $Count++
 }
+$Layout = Get-Content -LiteralPath (Join-Path $Install 'rawdata/level_imgui_default.ini') -Raw
+foreach ($Section in '[Window][Render##0]', '[Window][Outliner]', '[Docking][Data]') {
+    if (!$Layout.Contains($Section)) { throw "First-run workspace is missing $Section" }
+}
 $Editor = Join-Path $Install 'bin\LevelEditor.exe'
 $Shell = New-Object -ComObject WScript.Shell
 $Programs = Join-Path ($Shell.SpecialFolders.Item('Programs')) 'IX-Ray SDK ZEP Standalone'
