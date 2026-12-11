@@ -2,8 +2,18 @@ name: ZEP complete CoP SDK installer
 on:
   push:
     branches: ['zep/sdk-large-scenes-20261211']
-    paths: ['util/zep-installer/**']
+    paths:
+      - 'util/zep-installer/**'
+      - '.github/workflows/zep-sdk-installer.yml'
+      - 'src/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'gamedata/shaders/d3d11/stub_default.xml'
+      - '.github/workflows/zep-sdk-x64.yml'
   workflow_dispatch:
+concurrency:
+  group: zep-package-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -11,27 +21,41 @@ jobs:
   package:
     runs-on: windows-2022
     timeout-minutes: 90
-    env:
-      NATIVE_RUN: '48870884045'
-      NATIVE_SHA: '2fa1e892b200fe3452b721abd5c9c3999c3e3b0d'
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - name: Fetch and verify SDK inputs
         run: python util/zep-installer/assemble.py download
-      - name: Wait for the matching successful Windows build and loader smoke
+      - name: Locate and wait for the matching successful native build
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $deadline = (Get-Date).AddMinutes(55)
+          $nativeWorkflow = '.github/workflows/zep-sdk-x64.yml'
+          $sha = git log -1 --format=%H -- src cmake CMakeLists.txt gamedata/shaders/d3d11/stub_default.xml $nativeWorkflow
+          if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[a-f0-9]{40}$') { throw 'Cannot identify native source revision' }
+          $endpoint = "repos/$env:GITHUB_REPOSITORY/actions/workflows/zep-sdk-x64.yml/runs"
+          $deadline = (Get-Date).AddMinutes(60)
           do {
-            $r = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:NATIVE_RUN" | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $r.head_sha -ne $env:NATIVE_SHA -or $r.path -ne '.github/workflows/zep-sdk-x64.yml') { throw 'Incorrect native build provenance' }
-            if ($r.status -eq 'completed') {
-              if ($r.conclusion -ne 'success') { throw "Windows build or loader smoke failed: $($r.conclusion)" }
+            $response = gh api --method GET $endpoint -f "head_sha=$sha" -f event=push -f "branch=$env:GITHUB_REF_NAME"
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot read native Actions run metadata' }
+            $runs = @(($response | ConvertFrom-Json).workflow_runs | Where-Object {
+              $_.head_sha -eq $sha -and $_.path -eq $nativeWorkflow -and $_.event -eq 'push' -and
+              $_.head_branch -eq $env:GITHUB_REF_NAME -and $_.head_repository.full_name -eq $env:GITHUB_REPOSITORY
+            } | Sort-Object -Property run_number -Descending)
+            $success = $runs | Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' } | Select-Object -First 1
+            if ($success) {
+              "NATIVE_SHA=$sha" >> $env:GITHUB_ENV
+              "NATIVE_RUN=$($success.id)" >> $env:GITHUB_ENV
+              Write-Host "Matched successfully tested native revision $sha to run $($success.id)"
               break
             }
-            if ((Get-Date) -ge $deadline) { throw 'Windows build did not finish in time' }
+            if ($runs.Count -gt 0 -and !($runs | Where-Object { $_.status -ne 'completed' })) {
+              throw "Native build $($runs[0].id) for $sha finished with $($runs[0].conclusion)"
+            }
+            if ((Get-Date) -ge $deadline) { throw "Timed out waiting for a successful native build of $sha" }
             Start-Sleep -Seconds 30
           } while ($true)
       - uses: actions/download-artifact@v8
