@@ -1,0 +1,61 @@
+name: ZEP SDK Windows build
+
+on:
+  push:
+    branches: ['zep/sdk-large-scenes-20261211']
+    paths:
+      - 'src/Editors/**'
+      - '.github/workflows/zep-sdk-x64.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  editor:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: Editors-NuGet-${{ hashFiles('**/Packages.config') }}
+      - name: Configure and build the x64 SDK editor
+        shell: pwsh
+        run: |
+          cmake -S . -B build/editor -G "Visual Studio 17 2022" -A x64 -DIXRAY_EDITORS=ON
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build/editor --config RelWithDebInfo --target LevelEditor
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test the Windows loader and the SDK argument parser
+        shell: pwsh
+        run: |
+          $bin = (Resolve-Path 'build/editor/bin/RelWithDebInfo').Path
+          if (!(Test-Path "$env:SystemRoot/System32/vulkan-1.dll")) {
+            $archive = Join-Path $env:RUNNER_TEMP 'VulkanRT.zip'
+            Invoke-WebRequest 'https://sdk.lunarg.com/sdk/download/1.4.363.0/windows/VulkanRT-X64-1.4.363.0-Components.zip' -OutFile $archive
+            $expected = 'a25a927aa8b9f0371048f1861cf88ac3b9bc9b1fb332c42d897c8ab32695769a'
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw 'Vulkan loader archive hash mismatch' }
+            $tmp = Join-Path $env:RUNNER_TEMP 'vulkan-runtime'
+            Expand-Archive -LiteralPath $archive -DestinationPath $tmp
+            $loader = (Get-ChildItem "$tmp/*/x64/vulkan-1.dll").Directory.FullName
+            if (!$loader) { throw 'Missing x64 Vulkan loader' }
+            $env:Path = "$loader;$env:Path"
+          }
+          $exe = Join-Path $bin 'LevelEditor.exe'
+          $markers = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+          foreach ($s in 'LE_ADD_TIMING','interval_minutes','Common\Level Backup\Enabled') {
+            if (!$markers.Contains($s)) { throw "Editor setting or timing marker missing: $s" }
+          }
+          $p = Start-Process $exe -ArgumentList '--run-sdk-macro' -WorkingDirectory $bin -PassThru
+          if (!$p.WaitForExit(30000)) { $p.Kill(); throw 'Editor loader smoke timed out' }
+          if ($p.ExitCode -ne 2) { throw "Expected the SDK argument error code 2, received $($p.ExitCode)" }
+          Write-Host "SDK loader smoke passed. CPU loader, DLL imports and argument parsing reached the expected exit."
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zep-sdk-binaries-${{ github.sha }}
+          path: |
+            build/editor/bin/RelWithDebInfo/*.exe
+            build/editor/bin/RelWithDebInfo/*.dll
+          if-no-files-found: error
