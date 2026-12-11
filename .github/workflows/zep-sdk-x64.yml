@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: zep-sdk-native-${{ github.ref }}
+  group: zep-sdk-native-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 permissions:

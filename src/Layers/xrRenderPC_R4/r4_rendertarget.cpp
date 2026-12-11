@@ -811,7 +811,7 @@ CRenderTarget::CRenderTarget()
 		ERHI_FORMAT	fmt = ERHI_FORMAT::R11G11B10_FLOAT;
 
 		u32 BW_G = std::ceil(Device.TargetWidth / 128.0f), 
-			BH_G = std::ceil(Device.TargetHeight / 128);
+			BH_G = std::ceil(Device.TargetHeight / 128.0f);
 
 		u32 BW_F = BW_G * 2, BH_F = BH_G * 2;
 		u32 BW_E = BW_F * 2, BH_E = BH_F * 2;
