@@ -50,6 +50,7 @@ class CPHElement	:
 	//ObjectContactCallbackFun*	temp_for_push_out;			//->to shell ??		//aux
 	//u32							push_untill;				//->to shell ??		//st
 	Flags8						m_flags;					//
+	bool WaterDrive = false;
 	enum				
 	{
 		flActive				=	1<<0,
@@ -82,6 +83,14 @@ IC	void					UpdateInterpolation				()																				//interpolation called 
 		m_flags.set(flUpdate,true);
 	}
 public:
+	bool CanDisplaceWater() const
+	{
+		return isActive() && m_body && !m_flags.test(flFixed) && !m_flags.test(flAnimated) && dBodyGetGravityMode(m_body);
+	}
+	void SetWaterDrive(bool Active)
+	{
+		WaterDrive = Active;
+	}
 ////////////////////////////////////////////////Geometry/////////////////////////////////////////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 	virtual	void						add_Sphere								(const Fsphere&		V) override;															//aux

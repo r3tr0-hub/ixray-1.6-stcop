@@ -43,6 +43,8 @@
 #include <shellapi.h>
 
 ECORE_API extern bool bIsLevelEditor;
+ECORE_API extern bool g_EditorBatchDialogs;
+bool g_WaterLabBuild = false;
 void DragDrop(const xr_string&, int);
 void DragPreview(const xr_string*, int);
 
@@ -149,6 +151,57 @@ int RunMacroBatch(const wchar_t* MacroPath, const wchar_t* ResultPath, bool Keep
 }
 } // namespace SdkMacro
 
+// Synchronous integration test for examples/water_lab. The interactive Build
+// command queues a worker and cannot be used to assert the result on exit.
+static int BuildWaterLab()
+{
+	string_path Source;
+	FS.update_path(Source, _maps_, "water_lab.level");
+	Msg("~ Water lab: loading %s", Source);
+	xrLogger::FlushLog();
+	auto Loaded = ExecCommand(COMMAND_LOAD, xr_string(Source), static_cast<u32>(LevelLoadMode::Immediate));
+	if (!Loaded.IsInteger() || !u32(Loaded) || Scene->m_LevelOp.m_FNLevelPath != "water_lab")
+	{
+		Msg("! Water lab: cannot load generated scene.");
+		return 3;
+	}
+	Msg("~ Water lab: %d static, %d lights, %d spawns, %d water.",
+		Scene->ObjCount(OBJCLASS_SCENEOBJECT), Scene->ObjCount(OBJCLASS_LIGHT),
+		Scene->ObjCount(OBJCLASS_SPAWNPOINT), Scene->ObjCount(OBJCLASS_WATER));
+	xrLogger::FlushLog();
+	if (Scene->ObjCount(OBJCLASS_SCENEOBJECT) != 2 || Scene->ObjCount(OBJCLASS_LIGHT) != 2 ||
+		Scene->ObjCount(OBJCLASS_SPAWNPOINT) < 7 || Scene->ObjCount(OBJCLASS_WATER) != 82 ||
+		!Scene->GetTool(OBJCLASS_WATER)->Validate(true))
+	{
+		Msg("! Water lab: invalid fixture.");
+		return 4;
+	}
+	if (!Builder.PreparePath())
+	{
+		return 5;
+	}
+	Msg("~ Water lab: compiling to fresh directory %s", Builder.m_LevelPath);
+	xrLogger::FlushLog();
+	if (!Builder.Compile(false, false) || EContext.UI->NeedAbort())
+	{
+		Msg("! Water lab: build failed. The output directory must not already exist.");
+		return 6;
+	}
+	for (const char* File : {"build.prj", "build.aimap", "level.game", "level.spawn", "level.water"})
+	{
+		std::error_code Error;
+		const auto Bytes = std::filesystem::file_size(Builder.MakeLevelPath(File).c_str(), Error);
+		if (Error || !Bytes)
+		{
+			Msg("! Water lab: missing or empty %s", File);
+			return 7;
+		}
+		Msg("~ Water lab: %s (%llu bytes)", File, static_cast<unsigned long long>(Bytes));
+	}
+	Msg("~ Water lab: editor build passed.");
+	return 0;
+}
+
 int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* pCmdLine, int nCmdShow)
 {
 	xr_vector<std::wstring> Arguments;
@@ -165,6 +218,12 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* pCmdLin
 	const xr_wstring_view Mode = Arguments.size() > 1 ? xr_wstring_view(Arguments[1]) : L"";
 	const bool KeepOpen = Mode == L"--open-sdk-macro";
 	const bool MacroBatch = KeepOpen || Mode == L"--run-sdk-macro";
+	g_WaterLabBuild = Mode == L"-water_lab_build";
+	if (g_WaterLabBuild && (Arguments.size() != 4 || Arguments[2] != L"-fsltx" || Arguments[3].empty()))
+	{
+		return 2;
+	}
+	g_EditorBatchDialogs = g_WaterLabBuild;
 	if (MacroBatch && Arguments.size() != 4 && Arguments.size() != 6)
 	{
 		return 2;
@@ -179,7 +238,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* pCmdLin
 	if (!SDL_Init(SDL_INIT_AUDIO | SDL_INIT_VIDEO | SDL_INIT_EVENTS))
 	{
 		Msg("! SDL_Init Error: %s", SDL_GetError());
-		return 0;
+		return g_WaterLabBuild ? 2 : 0;
 	}
 
 
@@ -187,7 +246,7 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* pCmdLin
 	CRenderDevice::SetStartupStatus(5, "Initializing Debugger");
 
 	Debug._initialize(false);
-	if (MacroBatch)
+	if (MacroBatch || g_WaterLabBuild)
 	{
 		ignore_error_window = true;
 	}
@@ -198,9 +257,9 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* pCmdLin
 	const char* fsgame_ltx_name = "-fsltx ";
 	string_path fsgame = "";
 
-	if (MacroBatch && Arguments.size() == 6)
+	if ((MacroBatch && Arguments.size() == 6) || g_WaterLabBuild)
 	{
-		const auto Config = std::filesystem::path(Arguments[5]).string();
+		const auto Config = std::filesystem::path(Arguments.back()).string();
 		if (Config.size() >= sizeof(fsgame))
 		{
 			return 2;
@@ -342,13 +401,18 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, char* pCmdLin
 	UICoderForm::BakeIfMissing();
 
 	CRenderDevice::FinishStartup();
-	SDL_RaiseWindow(g_AppInfo.Window);
+	if (!g_WaterLabBuild)
+	{
+		SDL_RaiseWindow(g_AppInfo.Window);
+	}
 	// The startup screen polls the events: SDL_EVENT_WINDOW_SHOWN never reaches the loop below
 	Device.b_is_Active = true;
 
-	const int ExitCode = MacroBatch ? SdkMacro::RunMacroBatch(Arguments[2].c_str(), Arguments[3].c_str(), KeepOpen) : 0;
-	if (MacroBatch && (!KeepOpen || ExitCode != 0))
+	const int ExitCode = g_WaterLabBuild ? BuildWaterLab() :
+		MacroBatch ? SdkMacro::RunMacroBatch(Arguments[2].c_str(), Arguments[3].c_str(), KeepOpen) : 0;
+	if (g_WaterLabBuild || (MacroBatch && (!KeepOpen || ExitCode != 0)))
 	{
+		xrLogger::FlushLog();
 		GContentView->Destroy();
 		NeedExit = true;
 	}

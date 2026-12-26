@@ -141,6 +141,9 @@ private:
 	EPathState				m_path_state;
 	EPathType				m_path_type;
 	bool m_enabled = true;
+	u32 WaterSource = u32(-1);
+	u32 WaterTarget = u32(-1);
+	u32 LastWaterSearch = 0;
 	Fvector					m_on_disable_object_position;
 	float					m_old_desirable_speed;
 

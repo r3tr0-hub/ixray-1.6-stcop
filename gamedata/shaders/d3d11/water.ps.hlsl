@@ -35,9 +35,13 @@ float3 SpecularPhong(float3 Point, float3 Normal, float3 Light)
 }
 
 // Pixel
-void main(vf I, float4 pos2d : SV_POSITION, out IXRayForward O)
+void main(vf I, float4 pos2d : SV_POSITION, bool frontFace : SV_IsFrontFace, out IXRayForward O)
 {
 	O = (IXRayForward)0;
+	// Keep the stock front face. A back face is visible only to a camera in
+	// liquid and only at that liquid's surface, within the wave displacement.
+	if (!frontFace && (water_intensity.w <= 0.0f || abs(I.v2point.y - water_intensity.w) > 0.35f))
+		discard;
 	float4 base = s_base.Sample(smp_base, I.tbase);
 	
 #ifdef EDITOR_MODE
@@ -70,6 +74,20 @@ void main(vf I, float4 pos2d : SV_POSITION, out IXRayForward O)
 	base.xyz *= color;
 			
 	float3 v2point = normalize(I.v2point);
+	if (!frontFace)
+	{
+		// Looking up, only the cone around the surface normal transmits sky.
+		float facing = saturate(abs(dot(Nw, v2point)));
+		float window = smoothstep(0.625f, 0.705f, facing);
+		float3 tint = fog_color.rgb * (0.90f + 0.23f * Navg.x + 0.13f * Navg.y);
+		float3 light = max(L_sky_color.rgb, float3(0.04f, 0.05f, 0.055f));
+		float transmission = exp(-0.055f * length(I.v2point));
+		O.Color = float4(GammaToLinear(tint + light * (0.16f + 0.6f * window) * transmission), 0.97f - 0.32f * window * transmission);
+#ifdef ALLOW_WBOIT_TRANSPARENCY
+		WboitBufferPack(O, I.tctexgen);
+#endif
+		return;
+	}
 	float3 vreflect = reflect(v2point, Nw);
 
 	float fresnel = saturate(dot(vreflect, v2point));

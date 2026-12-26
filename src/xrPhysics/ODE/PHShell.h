@@ -11,6 +11,7 @@ class CPHShellSplitterHolder;
 #include "PHDefs.h"
 #include "PHShellSplitter.h"
 #include "PHMoveStorage.h"
+#include "PHShellWater.h"
 #include "physics_scripted.h"
 
 
@@ -39,6 +40,9 @@ class CPHShell:
 	u16						SelfCollisionElements;
 	bool					SelfCollisionPairsBuilt;
 	u32						m_last_self_contacts;
+	xr_unique_ptr<WaterDisplacement::ShellState> WaterState;
+	void TuneWater(float Step);
+	void WakeInWater(bool StartDisabled);
 
 	ELEMENT_STORAGE			elements;
 	JOINT_STORAGE			joints;

@@ -10,6 +10,7 @@
 
 //----------------------------------------------------
 CLog ELog;
+ECORE_API bool g_EditorBatchDialogs = false;
 
 namespace details
 {
@@ -46,6 +47,11 @@ void  ELogCallback(const char* txt)
 //----------------------------------------------------
 inline TMsgDlgButtons MessageDlg(const char*text, TMsgDlgType mt, int btn)
 {
+	// The caller still writes the complete message to the normal editor log.
+	if (g_EditorBatchDialogs)
+	{
+		return (btn & mbCancel) ? mrCancel : (btn & mbNo) ? mrNo : (btn & mbOK) ? mrOK : mrNone;
+	}
 	int Flags = SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT;
 	const char* Title = "";
 	switch (mt)

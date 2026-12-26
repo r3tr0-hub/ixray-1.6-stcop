@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "../Tools/Terrain/ESceneTerrainTools.h"
 #include "../Tools/Road/ESceneRoadTools.h"
+#include "../Tools/Water/WaterTools.h"
 #include <algorithm>
 // !!! использовать prefix если нужно имя !!! (Связано с группами)
 
@@ -1610,6 +1611,13 @@ bool SceneBuilder::BuildMaterialDataUnique(b_material& mtl, const char* esh_name
 
 int SceneBuilder::BuildMaterial(CSurface* surf, int sector_num, bool allow_draft)
 {
+	// Draft replaces renderable surfaces with a solid vertex shader. On maps
+	// using physical water that also makes a ghost water plane walkable.
+	if (allow_draft && Scene->m_LevelOp.m_BuildParams.m_quality == ebqDraft &&
+		Scene->ObjCount(OBJCLASS_WATER) && WaterEditor::IsWaterSurface(surf))
+	{
+		allow_draft = false;
+	}
 	if (surf->UseShared)
 	{
 		VERIFY(sector_num>=0);

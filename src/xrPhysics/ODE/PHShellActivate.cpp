@@ -62,6 +62,7 @@ void CPHShell::Activate(const Fmatrix& m0, float dt01, const Fmatrix& m2, bool d
 	lin_vel.sub(m2.c, m0.c);
 	set_LinearVel(lin_vel);
 
+	WakeInWater(disable);
 	BuildSelfCollisionPairs();
 }
 
@@ -91,6 +92,7 @@ void CPHShell::Activate(const Fmatrix& transform, const Fvector& lin_vel, const 
 	m_flags.set(flActivating, true);
 	m_flags.set(flActive, true);
 
+	WakeInWater(disable);
 	BuildSelfCollisionPairs();
 }
 
@@ -122,6 +124,7 @@ void CPHShell::Activate(bool disable, bool not_set_bone_callbacks /*= false*/)
 	m_flags.set(flActivating, true);
 	m_flags.set(flActive, true);
 
+	WakeInWater(disable);
 	BuildSelfCollisionPairs();
 }
 
@@ -207,6 +210,7 @@ void CPHShell::PresetActive()
 
 void CPHShell::Deactivate()
 {
+	WaterState.reset();
 	if (ph_world == nullptr)
 		return;
 	ph_world->NetRelcase(this);

@@ -18,11 +18,18 @@ protected:
 	virtual ~IPHWorldUpdateCallbck() {}
 };
 
+namespace WaterPhysics
+{
+	class World;
+	XRPHYSICS_API void Release(World*& Data);
+}
+
 class IPHWorld:
 	public iphysics_scripted_class
 {
 	public:
-	virtual	~IPHWorld						() override {}
+	WaterPhysics::World* WaterData = nullptr;
+	virtual ~IPHWorld() override { WaterPhysics::Release(WaterData); }
 	virtual  float						Gravity							()									= 0;
 	virtual  void						SetGravity						( float	g )							= 0;
 	virtual  bool						Processing						()									= 0;

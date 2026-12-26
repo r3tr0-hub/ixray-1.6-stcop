@@ -9,6 +9,7 @@
 #include "../xrEngine/IGame_Persistent.h"
 #include "ParticlesObject.h"
 #include "Level.h"
+#include "WaterMedia.h"
 #include "ScriptPlacement.h"
 #include "ShellManager.h"
 #include "../xrEngine/StatGraph.h"
@@ -257,6 +258,7 @@ CActorAuraPostEffectsBalancer& CLevel::AuraEffects()
 CLevel::~CLevel()
 {
 	PROF_EVENT("CLevel::~CLevel");
+	WaterMedia::Stop(*this);
 
 	ImUtils::Viewer::NotifyPrimaryLevelDestroyed(this);
 
@@ -894,6 +896,7 @@ void CLevel::OnFrame()
 	}
 	// Inherited update
 	inherited::OnFrame();
+	WaterMedia::Frame(*this);
 #ifdef IXRAY_TRACE
 	CarTrace.Publish(*this);
 #endif
@@ -1155,6 +1158,7 @@ void CLevel::OnRender()
 #endif
 
 	Game().OnRender();
+	WaterMedia::RenderDebug();
 	ScriptPlacement::Draw(*this);
 	//  
 	//Device.Statistic->TEST1.Begin();

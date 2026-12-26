@@ -1,0 +1,238 @@
+-- Opt-in lab for the isolated CoP Zaton test level. Binds only on demand.
+-- run_string water_lab.drop(4) | water_lab.report() | water_lab.clear()
+local sections = {"wp_lab_wood", "wp_lab_drum", "wp_lab_steel", "wp_lab_neutral"}
+local state = rawget(_G, "__ix_water_lab_session")
+if not state then
+    state = {items = {}}
+    rawset(_G, "__ix_water_lab_session", state)
+end
+
+local function note(format, ...)
+    log1("[water_lab] " .. string.format(format, ...))
+end
+
+local function ready()
+    if not IsGameTypeSingle() or level.name() ~= "zaton" or not db.actor or not db.actor:alive() or not alife() then
+        note("Load the isolated CoP Zaton game first.")
+        return false
+    end
+    if not level.water_enabled or not level.water_enabled() then
+        note("This level has no active water data.")
+        return false
+    end
+    for _, section in ipairs(sections) do
+        if not system_ini():section_exist(section) then
+            note("Missing %s. Install the lab DLTX configuration and restart.", section)
+            return false
+        end
+    end
+    return true
+end
+
+local function vec(x, y, z)
+    return vector():set(x, y, z)
+end
+
+-- Grid inspected against CoP's static level.cform. Recheck all positions
+-- with the current water index and vertical collision rays at drop time.
+local corners = {{0, 0}, {-0.5, -0.5}, {-0.5, 0.5}, {0.5, -0.5}, {0.5, 0.5}}
+local function location(actor, x, z, height)
+    local probe = vec(x, -7.25, z)
+    if not level.water_at(probe) or level.water_id(probe) ~= 1 then return end
+    local y = level.water_surface(probe)
+    if math.abs(y + 7.2) > 0.03 then return end
+    for _, offset in ipairs(corners) do
+        local px, pz = x + offset[1], z + offset[2]
+        local wet = vec(px, y - 0.6, pz)
+        if level.water_id(wet) ~= 1 or level.water_depth(wet) < 0.59 or level.water_at(vec(px, y + 0.05, pz)) then return end
+        if actor:ray(vec(px, y + height + 1.2, pz), vec(0, -1, 0), height + 1.10) then return end
+    end
+    return vec(x, y + height, z)
+end
+
+local function grid(actor)
+    local origin, dir = actor:position(), actor:direction()
+    local places = {}
+    if math.abs(origin.y + 7.2) > 12 then return places end
+    for row = 1, 13 do
+        for col = 1, 13 do
+            local x, z = -278 + 1.6 * col, 100 + 1.6 * row
+            local dx, dz = x - origin.x, z - origin.z
+            local distance = math.sqrt(dx * dx + dz * dz)
+            if distance >= 3 and distance <= 25 then
+                local cost = distance - 7 * (dx * dir.x + dz * dir.z) / distance
+                places[#places + 1] = {x = x, z = z, score = cost}
+            end
+        end
+    end
+    table.sort(places, function(a, b) return a.score < b.score end)
+    return places
+end
+
+local function shell_for(item)
+    local object = level.object_by_id(item.id)
+    if object and object:section() == item.section then
+        return object:get_physics_shell(), object
+    end
+end
+
+local function wake(item)
+    local shell = shell_for(item)
+    if not shell or shell:get_elements_number() < 1 then return false end
+    local mass = 0
+    for index = 0, shell:get_elements_number() - 1 do
+        local element = shell:get_element_by_order(index)
+        local m = element:get_mass()
+        mass = mass + m
+        if not element:is_fixed() then
+            -- One small downward force wakes a shell spawned asleep above water.
+            element:apply_force(0, -m * 5, 0)
+        end
+    end
+    item.mass = mass
+    return true
+end
+
+local function inspect()
+    if not ready() then return end
+    local online = 0
+    for i, item in ipairs(state.items) do
+        local shell, object = shell_for(item)
+        if shell then
+            online = online + 1
+            if i <= 8 then
+                local p, speed = object:position(), vec(0, 0, 0)
+                shell:get_linear_vel(speed)
+                note("%s #%d mass=%.3f kg origin=(%.2f %.3f %.2f) velocity=(%.3f %.3f %.3f) m/s",
+                    item.section, item.id, item.mass or 0, p.x, p.y, p.z, speed.x, speed.y, speed.z)
+            end
+        end
+    end
+    note("Online shells %d / %d. Positions are object origins.", online, #state.items)
+end
+
+local function remove_items()
+    if not IsGameTypeSingle() or level.name() ~= "zaton" or not alife() then return end
+    local removed = 0
+    for _, item in ipairs(state.items) do
+        local entity = alife():object(item.id, true)
+        if entity and entity:section_name() == item.section and entity:name() == item.name then
+            alife():release(entity, true)
+            removed = removed + 1
+        end
+    end
+    state.items = {}
+    note("Removal requested for %d test objects.", removed)
+end
+
+local function finish(job, reason)
+    note("%s Requested %d, spawned %d, ready %d, height %.2f m.",
+        reason, job.count, #state.items, #state.items - #job.pending, job.height)
+    state.job = nil
+end
+
+local function advance(job)
+    local actor = db.actor
+    if not actor or not actor:alive() or level.name() ~= "zaton" or not alife() then
+        finish(job, "Test interrupted.")
+        return
+    end
+    for i = #job.pending, 1, -1 do
+        if wake(job.pending[i]) then table.remove(job.pending, i) end
+    end
+    if #job.pending > 0 then
+        if time_global() - job.start > 3000 then
+            local item = job.pending[1]
+            note("No shell for %s #%d. Online object=%s.", item.section, item.id,
+                tostring(level.object_by_id(item.id) ~= nil))
+            finish(job, "Physics timeout.")
+        end
+        return
+    end
+    if #state.items == job.count then
+        finish(job, "All shells active.")
+        return
+    end
+    local lv, gv = actor:level_vertex_id(), actor:game_vertex_id()
+    if not level.valid_vertex_id(lv) then
+        finish(job, "Actor has no valid level vertex.")
+        return
+    end
+    job.start = time_global()
+    while job.next <= #job.places and #state.items < job.count and #job.pending < 8 do
+        local place = job.places[job.next]
+        job.next = job.next + 1
+        local origin = actor:position()
+        local distance2 = (place.x - origin.x)^2 + (place.z - origin.z)^2
+        local pos = distance2 >= 9 and distance2 <= 625 and location(actor, place.x, place.z, job.height)
+        if pos then
+            -- A stationary prop can use the actor's paired graph IDs over an unmapped pond.
+            local section = sections[#state.items % #sections + 1]
+            local entity = alife():create(section, pos, lv, gv)
+            if not entity then
+                note("No ALife handle for %s at %.2f %.2f %.2f. Stop without retrying.", section, pos.x, pos.y, pos.z)
+                finish(job, "Spawn failed.")
+                return
+            end
+            local item = {id = entity.id, name = entity:name(), section = section}
+            state.items[#state.items + 1] = item
+            job.pending[#job.pending + 1] = item
+        end
+    end
+    if #job.pending == 0 then finish(job, "No free cells left.") end
+end
+
+-- ALife returns objects in the main Lua state. A console run_string executes
+-- in a coroutine. Queue its work until the next regular actor update.
+local function bind()
+    if state.bound then return end
+    RegisterScriptCallback("actor_on_update", function()
+        if state.clear then
+            state.job, state.clear = nil, nil
+            remove_items()
+        elseif state.job then
+            advance(state.job)
+        end
+        if state.inspect then
+            state.inspect = nil
+            inspect()
+        end
+    end)
+    state.bound = true
+end
+
+function clear()
+    bind()
+    state.clear = true
+end
+
+function report()
+    bind()
+    state.inspect = true
+end
+
+function drop(count, height)
+    if not ready() then return end
+    if state.clear or state.job or #state.items > 0 then
+        note("Run water_lab.clear() before another drop.")
+        return
+    end
+    count, height = count or 4, height or 1.5
+    if type(count) ~= "number" or count < 1 or count > 128 or count ~= math.floor(count)
+        or type(height) ~= "number" or not (height >= 0.3 and height <= 8) then
+        note("Use an integer count from 1 to 128 and height from 0.3 to 8 m.")
+        return
+    end
+    local places = grid(db.actor)
+    if #places == 0 then
+        note("Move near the primary test pond at -268, -7.2, 110.")
+        return
+    end
+    bind()
+    state.job = {count = count, height = height, places = places, next = 1, pending = {}}
+    note("Queued %d objects from %d candidate cells.", count, #places)
+end
+
+function main()
+    drop(4)
+end

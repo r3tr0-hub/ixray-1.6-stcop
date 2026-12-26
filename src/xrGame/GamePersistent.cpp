@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "GamePersistent.h"
+#include "WaterMedia.h"
 #include "LevelStartInfo.h"
 #include "ImUtils/ImUtils.h"
 #include "Cinema/CinemaApi.h"
@@ -892,6 +893,7 @@ if (!g_pGameLevel)
 	}
 
 	inherited::OnFrame			();
+	WaterMedia::Environment();
 
 	if (!Device.Paused())
 	{

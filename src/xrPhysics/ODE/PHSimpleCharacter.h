@@ -24,6 +24,8 @@ private:
 
 protected:
 	CElevatorState m_elevator_state;
+	virtual bool ApplySwimControl(float) { return false; }
+	bool SwimStep = false;
 
 public:
 	////////////////////////////damage////////////////////////////////////////

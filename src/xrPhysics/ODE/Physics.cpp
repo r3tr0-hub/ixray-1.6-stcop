@@ -2,6 +2,7 @@
 #include "PHDynamicData.h"
 #include "PHShell.h"
 #include "Physics.h"
+#include "../WaterPhysics.h"
 #include "console_vars.h"
 #include <cfloat>
 #include "tri-colliderknoopc/dTriList.h"
@@ -69,8 +70,25 @@ dWorldID	phWorld;
 
 
 /////////////////////////////////////////////////////////////////////////////
+// A passable liquid triangle on a mapped volume is visual contact only. The
+// legacy drag would otherwise cancel the swimming/flow impulse every step.
+static bool HasVolumeDrag(const dContact& Contact, const SGameMtl& Material)
+{
+	if (!Material.Flags.test(SGameMtl::flLiquid) || !WaterPhysics::Enabled())
+	{
+		return false;
+	}
+	const Fvector& Point = cast_fv(Contact.geom.pos);
+	WaterPhysics::Sample Hit;
+	return WaterPhysics::Column(Point, Point.y - 0.02f, Point.y + 0.02f, &Hit, 1) != 0;
+}
+
 IC void add_contact_body_effector(dBodyID body,const dContact& c,SGameMtl* material)
 {
+	if (HasVolumeDrag(c, *material))
+	{
+		return;
+	}
 	CPHContactBodyEffector* effector=(CPHContactBodyEffector*)dBodyGetData(body);
 	if(effector)
 		effector->Merge(c,material);
@@ -84,7 +102,7 @@ IC void add_contact_body_effector(dBodyID body,const dContact& c,SGameMtl* mater
 
 void SetContactBodyFlotation(dBodyID Body, const dContact& Contact, SGameMtl* Material, float Factor)
 {
-	if (!Body || !Material)
+	if (!Body || !Material || HasVolumeDrag(Contact, *Material))
 		return;
 
 	CPHContactBodyEffector* Effector = (CPHContactBodyEffector*)dBodyGetData(Body);

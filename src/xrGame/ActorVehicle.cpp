@@ -138,6 +138,8 @@ void CActor::attach_Vehicle(CHolderCustom* vehicle)
 		return;
 	}
 
+	ResetSwimControl();
+	Air = 1.f;
 	character_physics_support()->movement()->DestroyCharacter();
 	// The on-foot movement state is refreshed only by UpdatePlayerView(), which
 	// does not run while the actor sits in a holder. A stale run or sprint

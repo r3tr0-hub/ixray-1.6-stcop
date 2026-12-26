@@ -21,6 +21,7 @@
 #include "CameraFocus.h"
 #include "ActorCondition.h"
 #include "ActorLightPerception.h"
+#include "../xrPhysics/SwimMath.h"
 
 using namespace ACTOR_DEFS;
 
@@ -685,6 +686,48 @@ protected:
 	//////////////////////////////////////////////////////////////////////////
 	// Motions (передвижения актрера)
 	//////////////////////////////////////////////////////////////////////////
+public:
+	int WaterState() const { return static_cast<int>(WaterMode); }
+	float AirFraction() const { return Air; }
+#ifdef IXRAY_UNIT_TEST
+	bool StartWaterTest(const Fvector& Start);
+
+private:
+	struct WaterTestRun
+	{
+		enum class Phase { Inactive, Entry, Dive, Ascend, Recover };
+		Phase Stage = Phase::Inactive;
+		float Surface = 0.f;
+		float Elapsed = 0.f;
+		float Stable = 0.f;
+		float NextLog = 0.f;
+		float InitialAir = 0.f;
+		float MinimumAir = 1.f;
+		float MaxDepth = 0.f;
+	};
+	WaterTestRun WaterTest;
+	void UpdateWaterTest(u32& Wish, float Dt, float HeadHeight, ActorWater::State Mode, bool Under);
+	void FinishWaterTest(bool Passed, const char* Reason);
+
+public:
+#endif
+	bool HeadUnderwater() const { return HeadWet; }
+	bool ShowAir() const { return Swim.AirHud && SwimActive && (HeadWet || Air < 0.999f); }
+
+private:
+	ActorWater::Parameters Swim;
+	ActorWater::State WaterMode = ActorWater::State::Dry;
+	float Air = 1.f;
+	float WadeScale = 1.f;
+	float LedgeCooldown = 0.f;
+	bool HeadWet = false;
+	bool SwimActive = false;
+	bool SwimMoving = false;
+	void LoadSwimSettings();
+	void ResetSwimControl();
+	bool PrepareSwimControl(u32 Wish, float Dt, Fvector& Control);
+	float SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& Input, float Radius);
+
 public:
 	void					g_cl_CheckControls		(u32 mstate_wf, Fvector &vControlAccel, float &Jump, float dt);
 	void					g_cl_ValidateMState		(float dt, u32 mstate_wf);

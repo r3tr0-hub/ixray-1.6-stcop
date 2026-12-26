@@ -1511,6 +1511,11 @@ ACTOR_DEFS::SMemoryPos*				CActor::FindMemoryPos (u32 Time)
 };
 */
 
+namespace ActorWater
+{
+	constexpr u32 AirTag = 0x31524941; // AIR1
+}
+
 void CActor::save(NET_Packet& output_packet)
 {
 	inherited::save(output_packet);
@@ -1549,6 +1554,11 @@ void CActor::save(NET_Packet& output_packet)
 	output_packet.w_u32(m_statHelpWounded);
 
 	Level().MapManager().SaveSpotFilter(output_packet);
+	if (Air < 1.f)
+	{
+		output_packet.w_u32(ActorWater::AirTag);
+		output_packet.w_float(Air);
+	}
 
 	//output_packet.w_u8(u8(m_inventory_disabled));
 	//output_packet.w_u8(u8(m_pda_disabled));
@@ -1609,6 +1619,21 @@ void CActor::load(IReader& input_packet)
 	m_isMoneyStatInitialized = true;
 
 	Level().MapManager().LoadSpotFilter(input_packet);
+	ResetSwimControl();
+	Air = 1.f;
+	if (input_packet.elapsed() >= static_cast<intptr_t>(sizeof(u32) + sizeof(float)))
+	{
+		const auto Start = input_packet.tell();
+		if (input_packet.r_u32() == ActorWater::AirTag)
+		{
+			const float Saved = input_packet.r_float();
+			Air = std::isfinite(Saved) ? std::clamp(Saved, 0.f, 1.f) : 1.f;
+		}
+		else
+		{
+			input_packet.seek(Start);
+		}
+	}
 
 	//set_inventory_disabled(!!input_packet.r_u8());
 	//set_pda_disabled(!!input_packet.r_u8());
@@ -1667,6 +1692,20 @@ void CActor::Serialize(ISaveObject& Object)
 		BEGIN_CHUNK(Object,"CActor::Quickslots")
 		{
 			Object << g_quick_use_slots;
+		}
+
+		if (!Object.IsSave())
+		{
+			ResetSwimControl();
+			Air = 1.f;
+		}
+		if (!Object.IsSave() || Air < 1.f)
+		{
+			BEGIN_CHUNK(Object, "CActor::WaterAirV1")
+			{
+				Object << Air;
+				Air = std::isfinite(Air) ? std::clamp(Air, 0.f, 1.f) : 1.f;
+			}
 		}
 
 		BEGIN_CHUNK(Object,"CActor::DisabledStatuses")

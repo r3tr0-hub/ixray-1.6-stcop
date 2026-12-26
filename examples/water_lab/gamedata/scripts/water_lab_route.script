@@ -1,0 +1,22 @@
+-- Opt-in checks at the centres of three independent areas of the standalone map.
+function check()
+    if level.name() ~= "water_lab" or not level.water_enabled() then
+        log1("[water_route] FAIL missing water_lab")
+        return
+    end
+    get_console():execute("set_actor_position 1.25,-6.42,1")
+    wait(1800)
+    local p = db.actor:position()
+    local dry = p.y < -6 and p.y > -6.7 and not level.water_at(p) and level.water_actor_state() == 0
+    log1(string.format("[water_route] %s dry tunnel y=%.3f", dry and "PASS" or "FAIL", p.y))
+    get_console():execute("set_actor_position -10,0.2,0")
+    wait(1800)
+    p = db.actor:position()
+    p.y = p.y + 0.06
+    local depth = level.water_depth(p)
+    local wade = level.water_actor_state() == 1 and depth > 0.1 and depth < 0.7 and not level.water_head_wet()
+    log1(string.format("[water_route] %s wading depth=%.3f", wade and "PASS" or "FAIL", depth))
+    if dry and wade then
+        get_console():execute("water_test 13.5,1.8,5")
+    end
+end

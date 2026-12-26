@@ -8,6 +8,7 @@
 
 #include "StdAfx.h"
 #include "detail_path_manager.h"
+#include "SwimNavigation.h"
 #include "ai_space.h"
 #include "ai_object_location.h"
 #include "level_graph.h"
@@ -160,6 +161,46 @@ void CDetailPathManager::build_path(const xr_vector<u32>& level_path, u32 interm
 			}
 #endif // #ifndef MASTER_GOLD
 			return;
+		}
+
+		if (m_restricted_object && NpcWater::Active() && m_path.size() > 1)
+		{
+			// Rounding a corner or extending a patrol path can cut across a pool.
+			// Use graph centres only if the smoothed trajectory is unsafe.
+			const auto Blocked = [](const STravelPathPoint& From, const STravelPathPoint& To)
+			{
+				return !NpcWater::Traversable(From.position, To.position);
+			};
+			if (std::adjacent_find(m_path.begin(), m_path.end(), Blocked) != m_path.end())
+			{
+				const auto Moving = std::find_if(m_start_params.begin(), m_start_params.end(),
+					[](const auto& Value) { return Value.linear_velocity > EPS_L; });
+				m_path.clear();
+				if (Moving != m_start_params.end())
+				{
+					const auto Append = [&](const Fvector& Point, u32 Id)
+					{
+						if (m_path.empty() || !m_path.back().position.similar(Point, EPS_S))
+						{
+							m_path.push_back({Point, Id, Moving->index});
+						}
+					};
+					Append(m_start_position, level_path.front());
+					for (u32 Id : level_path)
+					{
+						Append(ai().level_graph().vertex_position(Id), Id);
+					}
+					Append(m_corrected_dest_position, level_path.back());
+				}
+				if (m_path.empty() || std::adjacent_find(m_path.begin(), m_path.end(), Blocked) != m_path.end())
+				{
+					m_path.clear();
+					BuildFailureReason = "water";
+					m_failed = true;
+					return;
+				}
+				m_last_patrol_point = u32(m_path.size() - 1);
+			}
 		}
 
 		if (valid())

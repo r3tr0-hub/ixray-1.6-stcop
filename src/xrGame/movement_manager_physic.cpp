@@ -8,6 +8,11 @@
 
 #include "StdAfx.h"
 #include "movement_manager.h"
+#include "SwimNavigation.h"
+#include "ai_space.h"
+#include "ai_object_location.h"
+#include "level_graph.h"
+#include "restricted_object.h"
 #include "PHMovementControl.h"
 #include "detail_path_manager.h"
 #include "Level.h"
@@ -252,6 +257,48 @@ void CMovementManager::move_along_path		(CPHMovementControl *movement_control, F
 	dest_position		= object().Position();
 
 	float				precision = 0.5f;
+
+	const bool WaterActive = NpcWater::Active() && object().g_Alive() && enabled()
+		&& !movement_control->bNonInteractiveMode && !object().animation_movement_controlled();
+	const float WaterScale = WaterActive ? NpcWater::WalkScale(dest_position) : 1.f;
+	if (WaterScale == 0.f && !movement_control->IsCarContactActive() &&
+		movement_control->CharacterExist() && time_delta > EPS)
+	{
+		// Movement along a graph route may have failed before this call.
+		// Leave physics in control and walk toward a connected, permitted shore.
+		const auto* Graph = ai().get_level_graph();
+		const u32 Start = object().ai_location().level_vertex_id();
+		Fvector Direction;
+		Direction.set(0.f, 0.f, 0.f);
+		if (Graph && Graph->inside(Start, dest_position, 1.5f))
+		{
+			if (WaterSource != Start || Device.dwTimeGlobal - LastWaterSearch >= 500)
+			{
+				WaterSource = Start;
+				WaterTarget = NpcWater::ShoreStep(*Graph, restrictions(), Start);
+				LastWaterSearch = Device.dwTimeGlobal;
+			}
+			if (Graph->is_accessible(WaterTarget) && restrictions().accessible(WaterTarget))
+			{
+				Direction.sub(Graph->vertex_position(WaterTarget), dest_position);
+				Direction.y = 0.f;
+				Direction.normalize_safe();
+			}
+		}
+		Fvector Acceleration;
+		Acceleration.mul(Direction, 9.f);
+		movement_control->EnableCharacter();
+		movement_control->Calculate(Acceleration, Direction, 0.f, 0.f, time_delta, false);
+		movement_control->GetPosition(dest_position);
+		m_speed = Direction.magnitude() * 0.9f;
+		apply_collision_hit(movement_control);
+		return;
+	}
+	if (WaterSource != u32(-1) && WaterScale > 0.f)
+	{
+		WaterSource = WaterTarget = u32(-1);
+		m_path_actuality = false;
+	}
 	
 	// Если нет движения по пути
 	if (!move_along_path()) {
@@ -287,7 +334,7 @@ void CMovementManager::move_along_path		(CPHMovementControl *movement_control, F
 
 	if (time_delta < EPS) return;
 
-	float				desirable_speed		=	old_desirable_speed();				// желаемая скорость объекта
+	float				desirable_speed		=	old_desirable_speed() * WaterScale;				// желаемая скорость объекта
 	float				desirable_dist		=	desirable_speed * time_delta;
 	float				dist;
 
@@ -295,7 +342,7 @@ void CMovementManager::move_along_path		(CPHMovementControl *movement_control, F
 	Fvector				dir_to_target;
 	float				dist_to_target;
 	u32					current_travel_point = detail().m_current_travel_point;
-	dest_position		= path_position(old_desirable_speed(),object().Position(),time_delta,current_travel_point,dist,dist_to_target,dir_to_target);
+	dest_position		= path_position(desirable_speed,object().Position(),time_delta,current_travel_point,dist,dist_to_target,dir_to_target);
 
 	// Lain: added steering behaviour
 	// 	Fvector target; 

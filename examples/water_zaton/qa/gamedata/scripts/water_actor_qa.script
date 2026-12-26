@@ -1,0 +1,209 @@
+-- Explicit test harness only. Install in a disposable profile.
+-- Uses real movement requests, the engine save command and a fresh load process.
+local active
+local first_update
+local startup = {frames = 0, seconds = 0, changes = 0}
+
+-- Monitor only the first seconds of this disposable QA session. Loading
+-- can advance the application clock while the actor is not simulated.
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", function()
+		first_update = time_global()
+		level.add_call(function()
+			if active or time_global() - first_update > 15000 then return true end
+			if level.water_head_wet() then
+				local air = level.water_air()
+				startup.frames = startup.frames + 1
+				startup.seconds = startup.seconds + device().f_time_delta
+				if startup.last and air < startup.last then startup.changes = startup.changes + 1 end
+				startup.last = air
+			end
+			return false
+		end, function() end)
+	end)
+end
+
+local wishful, crouch, jump = 1, 16, 128 -- actor_defs.h, eWishful / mcCrouch / mcJump
+
+local function note(format, ...)
+	log1("[water_actor_qa] " .. string.format(format, ...))
+end
+
+local function finish(run, ok, reason)
+	if run.done then return end
+	run.done = true
+	local actor = db.actor
+	if actor and actor:alive() then
+		actor:set_movement_state(wishful, crouch, false)
+		actor:set_movement_state(wishful, jump, false)
+	end
+	note("%s mode=%s reason=%s", ok and "PASS" or "FAIL", run.mode, reason)
+end
+
+local function tick(run)
+	if run.done then return true end
+	local actor = db.actor
+	local t = (time_global() - run.start) * 0.001
+	if not actor or not actor:alive() or t > 48 then
+		finish(run, false, "death, missing player or timeout")
+		return true
+	end
+	local position = actor:position()
+	local under = level.water_head_wet() and level.water_actor_state() == 4
+	local air, hp = level.water_air(), actor.health
+	if not (air >= 0 and air <= 1 and hp > 0) then
+		finish(run, false, "invalid actor metrics")
+		return true
+	end
+	if t >= run.next_log then
+		note("t=%.3f mode=%s state=%d feet=%.4f,%.4f,%.4f air=%.6f hp=%.6f",
+			t, run.mode, level.water_actor_state(), position.x, position.y, position.z, air, hp)
+		run.next_log = t + 0.5
+	end
+
+	if run.mode == "restore" then
+		if not run.loaded then
+			if not under then
+				if t > 1 then finish(run, false, "restored outside water") end
+				return run.done
+			end
+			local dx, dy, dz = position.x - run.x, position.y - run.y, position.z - run.z
+			local distance = math.sqrt(dx*dx + dy*dy + dz*dz)
+			local delay = first_update and (time_global() - first_update) * 0.001 or -1
+			local consumed = run.expected - air
+			note("warmup wet_frames=%d wet_seconds=%.4f oxygen_updates=%d", startup.frames, startup.seconds, startup.changes)
+			note("restored expected_air=%.6f actual_air=%.6f drift=%.4f delay=%.3f", run.expected, air, distance, delay)
+			-- The log checker verifies the first native water_debug sample before
+			-- accepting a longer warmup. No input is issued before this measurement.
+			if distance > 0.90 or consumed < -0.01 or consumed > 0.20 or air <= 0.05 or
+				(delay >= 0 and consumed > delay / 16 + 0.055) then
+				finish(run, false, "position or saved oxygen did not survive load")
+				return true
+			end
+			run.loaded, run.last_air, run.low, run.gains = air, air, air, 0
+		end
+		if air > run.last_air + 0.10 or (level.water_head_wet() and air > run.last_air + 0.002) then
+			finish(run, false, "unexpected oxygen reset")
+			return true
+		end
+		if air > run.last_air and not level.water_head_wet() then run.gains = run.gains + 1 end
+		run.low = math.min(run.low, air)
+		run.last_air = air
+		actor:set_movement_state(wishful, jump, under)
+		if not level.water_head_wet() and level.water_actor_state() == 3 and air > run.loaded + 0.04 and run.gains >= 2 then
+			note("recovered min_air=%.6f air=%.6f increases=%d t=%.3f", run.low, air, run.gains, t)
+			finish(run, true, "saved immersion, oxygen and recovery")
+		end
+		return run.done
+	end
+
+	if not run.placed then return false end
+	if not run.wet and not under then
+		if t > 12 then finish(run, false, "no dive, check depth and input locks") end
+		-- Let the standing collider enter water before requesting a dive.
+		if level.water_actor_state() == 3 then actor:set_movement_state(wishful, crouch, true) end
+		return run.done
+	end
+	if not under then
+		finish(run, false, "lost immersion")
+		return true
+	end
+	run.wet = true
+	actor:set_movement_state(wishful, crouch, true)
+
+	if run.mode == "save" then
+		if run.request and t > run.request + 0.2 and valid_saved_game(run.slot) then
+			local sample = run.snapshot or run.request_sample
+			note("saved slot=%s air=%.6f feet=%.4f,%.4f,%.4f source=%s", run.slot, sample.air,
+				sample.x, sample.y, sample.z, run.snapshot and "actor_on_save" or "save_request")
+			finish(run, true, "validated underwater save file")
+		elseif run.request and t > run.request + 8 then
+			finish(run, false, "save file not created")
+		elseif air < 0.35 and not run.request then
+			finish(run, false, "save callback missing")
+		end
+	elseif run.mode == "drown" then
+		if not run.empty then
+			if hp < run.hp - 0.025 then
+				finish(run, false, "damage before oxygen exhaustion")
+			elseif air <= 0.00001 then
+				run.empty = t
+				run.hp_empty = hp
+				note("exhausted t=%.3f hp=%.6f", t, hp)
+			end
+		elseif air > 0.00001 then
+			finish(run, false, "oxygen replenished underwater")
+		elseif t - run.empty >= 0.45 and run.hp_empty - hp >= 0.035 then
+			note("damage seconds=%.3f lost_hp=%.6f", t - run.empty, run.hp_empty - hp)
+			finish(run, true, "health falls only after oxygen exhaustion")
+		elseif t - run.empty > 3 then
+			finish(run, false, "missing drowning damage, check god mode")
+		end
+	end
+	return run.done
+end
+
+local function sample(actor)
+	local p = actor:position()
+	return {air = level.water_air(), x = p.x, y = p.y, z = p.z}
+end
+
+local function start(run)
+	if active or not IsGameTypeSingle() or level.name() ~= "zaton" or not level.water_enabled() or
+		not db.actor or not db.actor:alive() or (run.mode ~= "restore" and level.water_air() < 0.99) then
+		note("FAIL mode=%s reason=expected a fresh Zaton game and active water", run.mode)
+		return
+	end
+	active = run
+	run.start = time_global()
+	run.next_log = 0
+	run.hp = db.actor.health
+	if run.mode ~= "restore" then
+		-- Start and save from the actor callback. The per-frame condition below
+		-- only issues input and observes results. It never writes position or health.
+		RegisterScriptCallback("actor_on_update", function()
+			if run.done then return end
+			if not run.placed then
+				run.placed = true
+				db.actor:set_actor_position(vector():set(run.x, run.y, run.z))
+			elseif run.mode == "save" and run.wet and not run.request and level.water_head_wet()
+				and level.water_air() <= 0.70 then
+				run.request = (time_global() - run.start) * 0.001
+				run.request_sample = sample(db.actor)
+				get_console():execute("save " .. run.slot)
+			end
+		end)
+		if run.mode == "save" then
+			RegisterScriptCallback("actor_on_save", function()
+				if run.request and not run.done and not run.snapshot then run.snapshot = sample(db.actor) end
+			end)
+		end
+	end
+	note("BEGIN mode=%s", run.mode)
+	level.add_call(function() return tick(run) end, function() end)
+end
+
+function save(id, x, y, z)
+	if type(id) ~= "number" or id < 1 or id > 999999999 or id ~= math.floor(id) then
+		note("FAIL mode=save reason=expected a unique integer run ID")
+		return
+	end
+	local slot = "qa_water_" .. tostring(id)
+	if getFS():exist("$game_saves$", slot .. save_extension()) or getFS():exist("$game_saves$", slot .. ".dds") then
+		note("FAIL mode=save reason=existing slot %s", slot)
+		return
+	end
+	start({mode="save", slot=slot, x=x or -268, y=y or -6.8, z=z or 110})
+end
+
+function restore(air, x, y, z)
+	if not (air and air > 0.35 and air <= 0.71 and x and y and z) then
+		note("FAIL mode=restore reason=expected air and coordinates from a save log")
+		return
+	end
+	start({mode="restore", expected=air, x=x, y=y, z=z})
+end
+
+function drown(x, y, z)
+	start({mode="drown", x=x or -268, y=y or -6.8, z=z or 110})
+end

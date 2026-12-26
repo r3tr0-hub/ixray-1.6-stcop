@@ -237,6 +237,7 @@ void CPHShell::PhTune(dReal step)
 	ELEMENT_I i=elements.begin(),e=elements.end();
 	for(; e!=i ;++i)
 		(*i)->PhTune(step);
+	TuneWater(step);
 }
 
 void CPHShell::Update(){

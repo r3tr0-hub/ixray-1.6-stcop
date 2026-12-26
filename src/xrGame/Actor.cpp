@@ -614,6 +614,7 @@ void CActor::Load	(const char* section )
 	m_location_manager->Load	(section);
 	pAutoaim->load				();
 	LightPerception.Load();
+	LoadSwimSettings();
 	FreeLookYaw = pSettings->read_if_exists<Fvector2>("actor_free_look", "lim_yaw", Fvector2().set(-45.0f, 70.0f)).mul(PI / 180.0f);
 	FreeLookPitch = pSettings->read_if_exists<Fvector2>("actor_free_look", "lim_pitch", Fvector2().set(-50.0f, 24.0f)).mul(PI / 180.0f);
 
@@ -1289,6 +1290,10 @@ void CActor::HitMark	(float P,
 
 void CActor::FootStepCallback(float power, bool b_play, bool b_on_ground, bool b_hud_view)
 {
+	if (ActorWater::Swimming(WaterMode))
+	{
+		return;
+	}
 	static bool EnableStepWallmarks = EngineExternal()[EEngineExternalGame::EnableActorStepWallmarks];
 	if (EnableStepWallmarks)
 	{
@@ -1476,6 +1481,7 @@ void CActor::TryRegisterHelpWounded(CAI_Stalker* targetStalker, const CInventory
 
 void CActor::Die	(CObject* who)
 {
+	ResetSwimControl();
 	ResetCameraFocus();
 	SpatialComponent->type &= ~ESPATIAL_TYPE::ACTOR_ALIVE;
 	SpatialComponent->type |= ESPATIAL_TYPE::ACTOR_DEAD;
@@ -2696,7 +2702,7 @@ void CActor::UpdatePlayerView()
 			}
 			mstate_wishful &= ~mcFwd;
 			mstate_wishful &= ~mcBack;
-			if (!psActorFlags.test(AF_CROUCH_TOGGLE) && !pInput->GetControllerMode())
+			if (ActorWater::Swimming(WaterMode) || (!psActorFlags.test(AF_CROUCH_TOGGLE) && !pInput->GetControllerMode()))
 				mstate_wishful &= ~mcCrouch;
 		}
 	}
@@ -3420,6 +3426,7 @@ void CActor::ForceTransform(const Fmatrix& m)
 	//character_physics_support()->set_movement_position( m.c );
 	//character_physics_support()->movement()->SetVelocity( 0, 0, 0 );
 
+	ResetSwimControl();
 	character_physics_support()->ForceTransform( m );
 	const float block_damage_time_seconds = 2.f;
 	if(!IsGameTypeSingle())

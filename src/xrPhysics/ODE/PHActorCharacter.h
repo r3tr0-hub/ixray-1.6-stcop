@@ -2,6 +2,7 @@
 
 #include "ExtendedGeom.h"
 #include "PHSimpleCharacter.h"
+#include "../SwimControl.h"
 
 class CPhysicShellHolder;
 struct SPHCharacterRestrictor
@@ -95,6 +96,13 @@ class CPHActorCharacter :
 	public CPHSimpleCharacter
 {
 	typedef CPHSimpleCharacter	inherited;
+
+	ActorWater::Command SwimCommand;
+	ActorWater::Feedback SwimFeedback;
+	ActorWater::State WaterMode = ActorWater::State::Dry;
+	float ExitTime = 0.f;
+	bool ApplySwimControl(float Step) override;
+	bool UpdateSwim(const ActorWater::Command& Next, ActorWater::Feedback& Result) override;
 
 	RESRICTORS_V		m_restrictors;
 	float				m_speed_goal;

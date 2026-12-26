@@ -1,5 +1,9 @@
 #include "StdAfx.h"
 #include "DofManager.h"
+#include "WaterMedia.h"
+#ifdef IXRAY_UNIT_TEST
+#include "../xrEngine/Autotest.h"
+#endif
 #include "FlashlightBeam.h"
 #include "EffectorNightVision.h"
 #include "pch_script.h"
@@ -3353,10 +3357,50 @@ public:
 	}
 };
 
+#ifdef IXRAY_UNIT_TEST
+bool StartWaterShoreTest(CActor& Player);
+class CCC_WaterTest final : public IConsole_Command
+{
+public:
+	explicit CCC_WaterTest(const char* Name) : IConsole_Command(Name) {}
+
+	void Execute(const char* Args) override
+	{
+		if (!Autotest::Active())
+		{
+			Msg("! water_test requires -autotest");
+			return;
+		}
+		Fvector Start;
+		char Extra;
+		CActor* Player = g_pGameLevel && Level().CurrentControlEntity() ? Level().CurrentControlEntity()->cast_actor() : nullptr;
+		if (xr_strcmp(Args, "shore") == 0)
+		{
+			if (!Player || !StartWaterShoreTest(*Player))
+			{
+				Msg("! [water_shore] FAIL: expected water_lab with a live player and movement bindings");
+				Autotest::Complete(false);
+			}
+			return;
+		}
+		if (!Player || std::sscanf(Args, "%f,%f,%f %c", &Start.x, &Start.y, &Start.z, &Extra) != 3 ||
+			!_valid(Start) || !Player->StartWaterTest(Start))
+		{
+			Msg("! [water_test] FAIL: expected a live SP actor and X,Y,Z above deep water");
+			Autotest::Complete(false);
+		}
+	}
+};
+#endif
+
 void CCC_RegisterCommands()
 {
 	// options
 	g_OptConCom.Init();
+	CMD4(CCC_Integer, "water_debug", &WaterMedia::Debug, 0, 1);
+#ifdef IXRAY_UNIT_TEST
+	CMD1(CCC_WaterTest, "water_test");
+#endif
 	CMD4(CCC_Integer, "particles_workers_count", &(int&)particles_workers_count, 1, 64);
 	extern bool g_MtLevelEarly;
 	CMD2(CCC_Boolean, "mt_level_early", &g_MtLevelEarly);

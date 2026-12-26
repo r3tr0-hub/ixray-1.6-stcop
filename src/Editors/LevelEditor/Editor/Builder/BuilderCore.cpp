@@ -14,6 +14,19 @@ bool SceneBuilder::PreparePath()
 
 bool SceneBuilder::PrepareFolders()
 {
+	extern bool g_WaterLabBuild;
+	if (g_WaterLabBuild)
+	{
+		// Reserve a fresh output directory atomically. Never clean an existing map.
+		std::error_code Error;
+		const auto Destination = std::filesystem::path(m_LevelPath).parent_path();
+		if (Destination.filename() != "water_lab" || !std::filesystem::create_directories(Destination, Error))
+		{
+			Msg("! Water lab: cannot reserve %s (existing folder or filesystem error %d)", m_LevelPath, Error.value());
+			return false;
+		}
+		return true;
+	}
 	FS.dir_delete(m_LevelPath, true);
 	return true;
 }

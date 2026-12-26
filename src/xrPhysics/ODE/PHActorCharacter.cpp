@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "PHActorCharacter.h"
+#include "PHWorld.h"
 #include "ExtendedGeom.h"
 #include "PhysicsCommon.h"
 //#include "GameObject.h"
@@ -121,6 +122,8 @@ void SPHCharacterRestrictor::SetRadius(float r)
 }
 void CPHActorCharacter::Destroy()
 {
+	ActorWater::Feedback Ignored;
+	UpdateSwim({}, Ignored);
 	if(!b_exist) return;
 	RESTRICTOR_I i=begin(m_restrictors),e=end(m_restrictors);
 	for(;e!=i;++i)
@@ -412,7 +415,7 @@ float free_fly_up_force_limit = 4000.f;
 void	CPHActorCharacter::PhTune( dReal step )
 {
 	inherited::PhTune( step );
-	if(b_lose_control&&!b_external_impulse)//
+	if (b_lose_control && !b_external_impulse && !SwimStep)
 	{
 			const float* force = dBodyGetForce( m_body );
 			float fy = force[1];
@@ -424,4 +427,122 @@ void	CPHActorCharacter::PhTune( dReal step )
 			force[2]
 			);
 	}
-}
+}
+
+bool CPHActorCharacter::UpdateSwim(const ActorWater::Command& Next, ActorWater::Feedback& Result)
+{
+	if (!Next.Enabled || !b_single_game || !b_exist)
+	{
+		SwimCommand = {};
+		SwimFeedback = {};
+		WaterMode = ActorWater::State::Dry;
+		ExitTime = 0.f;
+		return false;
+	}
+	if (!SwimCommand.Enabled)
+	{
+		SwimFeedback.Air = Result.Air;
+	}
+	Result = SwimFeedback;
+	SwimFeedback.HealthLoss = 0.f;
+	SwimFeedback.Effort = 0.f;
+	// Several input updates can precede one physics tick at high render rates.
+	const float PendingRise = SwimCommand.LedgeRise;
+	SwimCommand = Next;
+	if (PendingRise > 0.f && Next.Wet && Next.Direction.y > 0.f)
+	{
+		SwimCommand.LedgeRise = PendingRise;
+	}
+	if (!IsEnabled() && !b_non_interactive && (Next.Wet || SwimFeedback.Air < 1.f))
+	{
+		Enable();
+	}
+	return true;
+}
+
+bool CPHActorCharacter::ApplySwimControl(float Step)
+{
+	using namespace ActorWater;
+	if (!SwimCommand.Enabled || !WaterPhysics::Enabled() || b_non_interactive || Step <= 0.f || ph_world->IsFreezed())
+	{
+		return false;
+	}
+
+	Fvector Feet;
+	GetPosition(Feet);
+	const Immersion Water = Inspect(Feet, SwimCommand.HeadHeight, WaterMode);
+	WaterMode = Water.Mode;
+	const Parameters& Tuning = SwimCommand.Tuning;
+	const float Suffocating = Breathe(SwimFeedback.Air, Water.HeadWet, Step, SwimCommand.BreathSeconds, Tuning.RecoverySeconds);
+	SwimFeedback.HealthLoss += Tuning.Drowning * Suffocating;
+	if (Water.Fluid.Wet)
+	{
+		SwimFeedback.HealthLoss += std::max(Water.Fluid.Damage, 0.f) * Step;
+	}
+
+	const float Rise = SwimCommand.LedgeRise;
+	SwimCommand.LedgeRise = 0.f;
+	if (!Water.Fluid.Wet || m_elevator_state.ClimbingState() || !dBodyGetGravityMode(m_body))
+	{
+		ExitTime = 0.f;
+		return false;
+	}
+
+	const Fvector Velocity = cast_fv(dBodyGetLinearVel(m_body));
+	const Fvector Relative = Fvector().sub(Velocity, Water.Fluid.Flow);
+	const float Drag = std::clamp(Water.Fluid.Drag, 0.f, 12.f);
+	if (ExitTime > 0.f)
+	{
+		ExitTime = std::max(0.f, ExitTime - Step);
+		if (Velocity.y > 0.f)
+		{
+			return true;
+		}
+		ExitTime = 0.f;
+	}
+	if (!Swimming(WaterMode))
+	{
+		// Retain the normal ground controller, friction and stepping. Drag grows
+		// with immersion and also cushions high-speed entries before chest depth.
+		const float Fraction = std::clamp(Water.Depth / SwimCommand.HeadHeight, 0.f, 1.f);
+		const float Rate = std::min(0.75f / Step, (1.f + Drag) * Fraction);
+		const float Impact = Velocity.y < -3.f ? std::min(0.85f / Step - Rate, 2.f * Fraction * -Velocity.y) : 0.f;
+		dBodyAddForce(m_body, -m_mass * Rate * Relative.x, -m_mass * (Rate + Impact) * Relative.y, -m_mass * Rate * Relative.z);
+		return false;
+	}
+
+	const Fvector& Input = SwimCommand.Direction;
+	const float Gravity = ph_world->Gravity();
+	if (Rise > 0.f && Rise <= SwimCommand.HeadHeight + Tuning.LedgeHeight + 0.1f && Gravity > 0.f)
+	{
+		// A single impulse after clearance checks. The ODE solver handles the
+		// ascent, including any collision that a moving obstacle introduces.
+		const float Speed = std::min(9.f, std::sqrt(2.f * Gravity * (Rise + 0.16f)));
+		const float Delta = std::max(0.f, Speed - Velocity.y);
+		dBodyAddForce(m_body, m_mass * (Input.x * Tuning.Speed - Velocity.x) / Step, m_mass * Delta / Step, m_mass * (Input.z * Tuning.Speed - Velocity.z) / Step);
+		ExitTime = 0.65f;
+		return true;
+	}
+
+	const float Effort = std::min(1.f, Input.magnitude());
+	SwimFeedback.Effort += Effort * Step;
+	const float Rate = ResponseRate(Tuning.Response, Step);
+	const float ActiveLimit = Effort > 0.02f ? Tuning.Acceleration : Tuning.Braking;
+	Fvector Accel(Input.x * Tuning.Speed - Relative.x, 0.f, Input.z * Tuning.Speed - Relative.z);
+	Accel.mul(Rate);
+	const float Length = Accel.magnitude();
+	if (Length > ActiveLimit)
+	{
+		Accel.mul(ActiveLimit / Length);
+	}
+
+	const float Target = VerticalTarget(Input.y, Water.Depth - SwimCommand.HeadHeight, Tuning);
+	const float EntryLimit = std::max(ActiveLimit, -Relative.y * 5.f);
+	Accel.y = std::clamp((Target - Relative.y) * Rate, -ActiveLimit, EntryLimit);
+	// Cap the extra drag per step to prevent reversals at low simulation rates.
+	const float Resistance = std::min(Drag, 0.20f / Step);
+	Accel.mad(Relative, -Resistance);
+	Accel.y += Gravity;
+	dBodyAddForce(m_body, m_mass * Accel.x, m_mass * Accel.y, m_mass * Accel.z);
+	return true;
+}

@@ -1,0 +1,24 @@
+[actor]
+; Speeds in m/s, acceleration and braking in m/s^2.
+speed            = 2.8
+vertical_speed   = 2.1
+acceleration     = 9.0
+braking          = 6.0
+response_time    = 0.22
+; Passive rise in m/s, breathing point above still water in m.
+buoyancy         = 0.30
+freeboard        = 0.16
+wading_penalty   = 0.57
+; Highest static lip above water in m. Zero disables assisted exits.
+ledge_height     = 0.50
+
+; Optional survival modifiers, zero for standard movement.
+weight_penalty   = 0
+fatigue_penalty  = 0
+stamina_cost     = 0
+
+; Equipment sections can define a positive water_breath_factor.
+breath_seconds   = 16
+recovery_seconds = 5
+drowning         = 0.12
+air_hud          = true

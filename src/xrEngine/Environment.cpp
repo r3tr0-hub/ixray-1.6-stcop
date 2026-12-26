@@ -12,6 +12,8 @@
 
 #include "xr_input.h"
 #include "IGame_Level.h"
+#include "../Common/WaterView.h"
+#include <atomic>
 
 #include "../xrCore/xrCore.h"
 
@@ -24,6 +26,22 @@
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
 ENGINE_API	float			psVisDistance	= 1.f;
+namespace WaterView
+{
+	static std::atomic<const IGame_Level*> Primary{nullptr};
+	static std::atomic<float> CameraDepth{0.f};
+
+	void SetDepth(const IGame_Level* Owner, float Value)
+	{
+		CameraDepth.store(Value, std::memory_order_relaxed);
+		Primary.store(Owner, std::memory_order_release);
+	}
+
+	float Depth()
+	{
+		return Primary.load(std::memory_order_acquire) == g_pGameLevel ? CameraDepth.load(std::memory_order_relaxed) : 0.f;
+	}
+}
 static const float			MAX_NOISE_FREQ	= 0.03f;
 
 // real WEATHER->WFX transition time

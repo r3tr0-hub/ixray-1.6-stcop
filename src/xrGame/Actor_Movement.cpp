@@ -1,6 +1,9 @@
 #include "StdAfx.h"
 
 #include "Actor.h"
+#ifdef IXRAY_UNIT_TEST
+void StepWaterShoreTest(CActor& Player, u32& Wish, float Dt);
+#endif
 #include "ai/monsters/basemonster/base_monster.h"
 #include "../xrCore/Kernel/EngineExternal.h"
 #include "InventoryVolumeSystem.h"
@@ -44,6 +47,11 @@ IC static void generate_orthonormal_basis1(const Fvector& dir,Fvector& updir, Fv
 
 void CActor::g_cl_ValidateMState(float dt, u32 mstate_wf)
 {
+	if (ActorWater::Swimming(WaterMode) && !(mstate_real & mcClimb) && character_physics_support()->movement()->Environment() != CPHMovementControl::peAtWall)
+	{
+		return;
+	}
+
 	// Lookout
 	if (mstate_wf&mcLLookout && mstate_wf&mcRLookout)
 		mstate_real &= ~mcLookout;
@@ -168,8 +176,16 @@ void CActor::g_cl_ValidateMState(float dt, u32 mstate_wf)
 
 void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Jump, float dt)
 {
+#ifdef IXRAY_UNIT_TEST
+	StepWaterShoreTest(*this, mstate_wf, dt);
+#endif
 	mstate_old				= mstate_real;
 	vControlAccel.set		(0,0,0);
+	if (PrepareSwimControl(mstate_wf, dt, vControlAccel))
+	{
+		Jump = 0.f;
+		return;
+	}
 
 	if (!(mstate_real&mcFall) && (character_physics_support()->movement()->Environment()==CPHMovementControl::peInAir)) 
 	{
@@ -479,6 +495,10 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector &vControlAccel, float &Ju
 	Fmatrix				mOrient;
 	mOrient.rotateY		(-r_model_yaw);
 	mOrient.transform_dir(vControlAccel);
+	if (WadeScale < 1.f)
+	{
+		vControlAccel.mul(WadeScale);
+	}
 }
 
 #define ACTOR_ANIM_SECT "actor_animation"

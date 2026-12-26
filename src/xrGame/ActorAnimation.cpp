@@ -903,7 +903,16 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 	CInventoryItem* _i = inventory().ActiveItem();
 
 	// Legs
-	if		(mstate_rl&mcLanding)	M_legs	= ST->landing[0];
+	if (ActorWater::Swimming(WaterMode) && !(mstate_rl & mcClimb))
+	{
+		const char* Cycle = WaterMode == ActorWater::State::Diving ? "water_dive" : (SwimMoving ? "water_swim" : "water_tread");
+		M_legs = Visual()->dcast_PKinematicsAnimated()->ID_Cycle_Safe(Cycle);
+		if (!M_legs)
+		{
+			M_legs = ST->jump_idle;
+		}
+	}
+	else if (mstate_rl&mcLanding)	M_legs	= ST->landing[0];
 	else if (mstate_rl&mcLanding2)	M_legs	= ST->landing[1];
 	else if ((mstate_rl & mcTurn) && !(mstate_rl & mcClimb))
 	{

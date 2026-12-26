@@ -1,0 +1,30 @@
+-- The standalone lab has no campaign storage, weather scripts or quests.
+-- Native actor movement, equipment, contacts and water events remain active.
+function init(obj)
+    obj:bind_object(water_lab_binder(obj))
+end
+
+class "water_lab_binder" (object_binder)
+
+function water_lab_binder:__init(obj) super(obj)
+end
+
+function water_lab_binder:reinit()
+    db.storage[self.object:id()] = {}
+end
+
+function water_lab_binder:net_spawn(data)
+    db.add_actor(self.object)
+    level.enable_input()
+    level.show_indicators()
+    log1("[water_lab] standalone actor ready")
+    return true
+end
+
+function water_lab_binder:net_destroy()
+    if db.actor and db.actor:id() == self.object:id() then
+        db.del_actor()
+    else
+        db.del_obj(self.object)
+    end
+end

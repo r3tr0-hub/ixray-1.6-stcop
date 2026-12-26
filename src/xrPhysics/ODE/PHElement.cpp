@@ -395,6 +395,7 @@ void CPHElement::Update(){
 
 void CPHElement::PhTune(dReal step)
 {
+	WaterDrive = false;
 	if(!isActive()) return;
 	CPHContactBodyEffector* contact_effector=
 		(CPHContactBodyEffector*) dBodyGetData(m_body);
@@ -508,7 +509,10 @@ void CPHElement::PhDataUpdate(dReal step)
 		linear_velocity_mag		=	_sqrt(linear_velocity_smag);
 	}
 
-	if(dBodyIsEnabled(m_body)) Disabling();
+	if (dBodyIsEnabled(m_body) && !WaterDrive)
+	{
+		Disabling();
+	}
 
 	VERIFY_BOUNDARIES2(cast_fv(dBodyGetPosition(m_body)),phBoundaries,PhysicsRefObject(),"PhDataUpdate end, body position");
 	UpdateInterpolation				();

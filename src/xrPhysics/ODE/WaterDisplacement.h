@@ -1,0 +1,352 @@
+#pragma once
+
+// No game types here. The standalone tests use exactly the same integration as ODE.
+#include <algorithm>
+#include <bit>
+#include <cstdint>
+#include <cmath>
+#include <span>
+
+namespace WaterDisplacement
+{
+// The engine uses fast floating-point optimizations in release builds.
+inline bool ValidFloat(float Value)
+{
+	return (std::bit_cast<std::uint32_t>(Value) & 0x7f800000u) != 0x7f800000u;
+}
+
+struct Vector
+{
+	float X{}, Y{}, Z{};
+	Vector operator+(Vector Other) const { return {X + Other.X, Y + Other.Y, Z + Other.Z}; }
+	Vector operator-(Vector Other) const { return {X - Other.X, Y - Other.Y, Z - Other.Z}; }
+	Vector operator*(float Value) const { return {X * Value, Y * Value, Z * Value}; }
+	float Dot(Vector Other) const { return X * Other.X + Y * Other.Y + Z * Other.Z; }
+	float LengthSquared() const { return Dot(*this); }
+	Vector Cross(Vector Other) const { return {Y * Other.Z - Z * Other.Y, Z * Other.X - X * Other.Z, X * Other.Y - Y * Other.X}; }
+	bool Finite() const { return ValidFloat(X) && ValidFloat(Y) && ValidFloat(Z); }
+};
+
+enum class Geometry
+{
+	Box,
+	Sphere,
+	Cylinder
+};
+
+struct Shape
+{
+	Geometry Type{};
+	Vector Center;
+	Vector Axis[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+	float Half[3]{}; // Radii in X and Z, half-height in Y for a cylinder.
+	float Volume = 0.f;
+	float Radius = 0.f;
+
+	bool Prepare()
+	{
+		constexpr float PiValue = 3.14159265359f;
+		for (int I = 0; I < 3; ++I)
+		{
+			if (!ValidFloat(Half[I]) || !(Half[I] > 0.f && Half[I] < 10000.f) || !Axis[I].Finite() || std::abs(Axis[I].LengthSquared() - 1.f) > 0.01f)
+			{
+				return false;
+			}
+		}
+		switch (Type)
+		{
+			case Geometry::Sphere:
+				Radius = Half[0];
+				Volume = (4.f / 3.f) * PiValue * Radius * Radius * Radius;
+				break;
+			case Geometry::Cylinder:
+				Radius = std::sqrt(Half[0] * Half[0] + Half[1] * Half[1]);
+				Volume = PiValue * Half[0] * Half[0] * (2.f * Half[1]);
+				break;
+			case Geometry::Box:
+				Radius = std::sqrt(Half[0] * Half[0] + Half[1] * Half[1] + Half[2] * Half[2]);
+				Volume = 8.f * Half[0] * Half[1] * Half[2];
+				break;
+		}
+		return Center.Finite() && ValidFloat(Volume) && Volume > 0.f;
+	}
+};
+
+struct Rod
+{
+	// Position = Center + Arm * T, -1 <= T <= 1. Arm always points upwards.
+	Vector Center;
+	Vector Arm;
+	float Volume;
+};
+
+inline bool Slab(float Offset, float Slope, float Extent, float& From, float& To)
+{
+	if (std::abs(Slope) < 1.e-8f)
+	{
+		return std::abs(Offset) <= Extent;
+	}
+	const float A = (-Extent - Offset) / Slope;
+	const float B = (Extent - Offset) / Slope;
+	From = std::max(From, std::min(A, B));
+	To = std::min(To, std::max(A, B));
+	return To > From;
+}
+
+inline bool Clip(const Shape& Other, const Rod& Line, float& From, float& To)
+{
+	Vector Offset = Line.Center - Other.Center;
+	Vector Slope = Line.Arm;
+	if (Other.Type == Geometry::Box)
+	{
+		for (int I = 0; I < 3; ++I)
+		{
+			if (!Slab(Offset.Dot(Other.Axis[I]), Slope.Dot(Other.Axis[I]), Other.Half[I], From, To))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	if (Other.Type == Geometry::Cylinder)
+	{
+		const Vector Axis = Other.Axis[1];
+		if (!Slab(Offset.Dot(Axis), Slope.Dot(Axis), Other.Half[1], From, To))
+		{
+			return false;
+		}
+		Offset = Offset - Axis * Offset.Dot(Axis);
+		Slope = Slope - Axis * Slope.Dot(Axis);
+	}
+	const float A = Slope.LengthSquared();
+	const float B = Offset.Dot(Slope);
+	const float C = Offset.LengthSquared() - Other.Half[0] * Other.Half[0];
+	if (A < 1.e-16f)
+	{
+		return C <= 0.f;
+	}
+	const float Discriminant = B * B - A * C;
+	if (Discriminant <= 0.f)
+	{
+		return false;
+	}
+	const float Root = std::sqrt(Discriminant);
+	From = std::max(From, (-B - Root) / A);
+	To = std::min(To, (-B + Root) / A);
+	return To > From;
+}
+
+// Remove the interval union covered by *any* preceding collision primitive of
+// the same shell, including other linked bodies. No per-probe heap allocation.
+template <typename Visitor>
+void VisitUnique(const Rod& Line, std::span<const Shape> Previous, Visitor&& Visit)
+{
+	float Cursor = -1.f;
+	while (Cursor < 1.f)
+	{
+		float First = 1.f;
+		float Last = 1.f;
+		for (const Shape& Other : Previous)
+		{
+			float From = Cursor;
+			float To = 1.f;
+			if (Clip(Other, Line, From, To) && From < First)
+			{
+				First = From;
+				Last = To;
+			}
+		}
+		if (Cursor < First)
+		{
+			Visit(Line, Cursor, First);
+		}
+		Cursor = Last;
+	}
+}
+
+template <typename Visitor>
+void VisitRods(const Shape& Form, Visitor&& Visit)
+{
+	constexpr int N = 6;
+	constexpr Vector Up{0, 1, 0};
+	if (Form.Type == Geometry::Box)
+	{
+		int Main = 0;
+		for (int I = 1; I < 3; ++I)
+		{
+			if (std::abs(Form.Axis[I].Y) * Form.Half[I] > std::abs(Form.Axis[Main].Y) * Form.Half[Main])
+			{
+				Main = I;
+			}
+		}
+		const int U = (Main + 1) % 3;
+		const int V = (Main + 2) % 3;
+		const Vector Arm = Form.Axis[Main] * std::copysign(Form.Half[Main], Form.Axis[Main].Y);
+		for (int I = 0; I < N; ++I)
+		{
+			const Vector Center = Form.Center + Form.Axis[U] * (((2.f * I + 1.f) / N - 1.f) * Form.Half[U]);
+			for (int J = 0; J < N; ++J)
+			{
+				Visit(Rod{Center + Form.Axis[V] * (((2.f * J + 1.f) / N - 1.f) * Form.Half[V]), Arm, Form.Volume / (N * N)});
+			}
+		}
+		return;
+	}
+
+	const bool Sphere = Form.Type == Geometry::Sphere;
+	const float R = Form.Half[0];
+	const Vector Axis = Form.Axis[1];
+	if (!Sphere && std::abs(Axis.Y) < 0.70710678f)
+	{
+		// Sideways cylinders: use vertical chords of the circular section.
+		// Gauss-Chebyshev weights integrate the full disk area exactly.
+		constexpr float Nodes[] = {-0.90096887f, -0.62348980f, -0.22252093f, 0.22252093f, 0.62348980f, 0.90096887f};
+		const Vector Radial = (Up - Axis * Axis.Y) * (1.f / std::sqrt(1.f - Axis.Y * Axis.Y));
+		const Vector Across = Axis.Cross(Radial);
+		for (float Node : Nodes)
+		{
+			const float Weight = 2.f * (1.f - Node * Node) / (N + 1.f);
+			const Vector Arm = Radial * (R * std::sqrt(1.f - Node * Node));
+			const Vector Center = Form.Center + Across * (Node * R);
+			for (int I = 0; I < N; ++I)
+			{
+				Visit(Rod{Center + Axis * (((2.f * I + 1.f) / N - 1.f) * Form.Half[1]), Arm, Form.Volume * Weight / N});
+			}
+		}
+		return;
+	}
+
+	// Disk rings. Spheres are invariant to rotation. Weight each spherical ring
+	// by its exact volume and use its area-averaged chord length.
+	constexpr float C = 0.70710678118f;
+	constexpr float Dx[] = {1, C, 0, -C, -1, -C, 0, C};
+	constexpr float Dz[] = {0, C, 1, C, 0, -C, -1, -C};
+	const Vector X = Sphere ? Vector{1, 0, 0} : Form.Axis[0];
+	const Vector Z = Sphere ? Vector{0, 0, 1} : Form.Axis[2];
+	const int Rings = Sphere ? N : 4;
+	for (int I = 0; I < Rings; ++I)
+	{
+		const float A = float(I) / Rings;
+		const float B = float(I + 1) / Rings;
+		const float Weight = Sphere ? B * B * B - A * A * A : 1.f / Rings;
+		const float Height = Sphere ? (2.f / 3.f) * Weight / (B * B - A * A) : 1.f;
+		const float Distance = R * std::sqrt(Sphere ? 1.f - Height * Height : (A + B) * 0.5f);
+		const Vector Arm = Sphere ? Up * (Height * R) : Axis * std::copysign(Form.Half[1], Axis.Y);
+		for (int J = 0; J < 8; ++J)
+		{
+			Visit(Rod{Form.Center + (X * Dx[J] + Z * Dz[J]) * Distance, Arm, Form.Volume * Weight / 8.f});
+		}
+	}
+}
+
+struct Immersion
+{
+	float Volume{};
+	float Wet{};
+	float DisplacedMass{};
+	float Drag{};
+	float AngularDrag{};
+	Vector Moment;
+	Vector MassMoment;
+	Vector FlowMoment;
+	Vector Contact;
+	float Dominant{};
+	unsigned Probes{};
+
+	// Columns are evaluated in shell-local translation, with world-aligned axes.
+	// Each wet interval contributes its length and exact first moment on the rod.
+	template <typename Column>
+	void Accumulate(const Rod& Line, float From, float To, Column&& Read)
+	{
+		Volume += Line.Volume * (0.5f * (To - From));
+		if (Line.Arm.Y <= 0.f)
+		{
+			return;
+		}
+		const float Horizontal = (To - From) * std::sqrt(Line.Arm.X * Line.Arm.X + Line.Arm.Z * Line.Arm.Z);
+		const int Count = std::clamp(1 + int(Horizontal / 0.35f), 1, 6);
+		for (int I = 0; I < Count; ++I)
+		{
+			const float Start = From + (To - From) * (float(I) / Count);
+			const float End = From + (To - From) * (float(I + 1) / Count);
+			const Vector Mid = Line.Center + Line.Arm * ((Start + End) * 0.5f);
+			++Probes;
+			Read(Mid, Line.Center.Y + Start * Line.Arm.Y, Line.Center.Y + End * Line.Arm.Y, [&](float Low, float High, float Density, float Linear, float Angular, Vector Flow)
+				 {
+					const float A = std::max(Start, (Low - Line.Center.Y) / Line.Arm.Y);
+					const float B = std::min(End, (High - Line.Center.Y) / Line.Arm.Y);
+					if (!ValidFloat(Low) || !ValidFloat(High) || B <= A || !ValidFloat(Density) || !(Density > 0.f) || !Flow.Finite() || !ValidFloat(Linear) || !ValidFloat(Angular))
+					{
+						return;
+					}
+					const float Part = Line.Volume * (0.5f * (B - A));
+					const float Mass = Part * Density;
+					const Vector Point = Line.Center + Line.Arm * ((A + B) * 0.5f);
+					Wet += Part;
+					DisplacedMass += Mass;
+					Moment = Moment + Point * Part;
+					MassMoment = MassMoment + Point * Mass;
+					const float Resistance = std::max(0.f, Linear) * Mass;
+					Drag += Resistance;
+					AngularDrag += std::max(0.f, Angular) * Mass;
+					FlowMoment = FlowMoment + Flow * Resistance;
+					if (Part > Dominant)
+					{
+						Contact = {Mid.X, Point.Y, Mid.Z};
+						Dominant = Part;
+					} });
+		}
+	}
+};
+
+struct Properties
+{
+	float Buoyancy = 1.f;
+	float Displacement = 0.f;
+	float Permeability = 0.f;
+	float Drag = 1.f;
+	float AngularDrag = 1.f;
+};
+
+struct Response
+{
+	Vector Center;
+	Vector Drag;
+	Vector Flow;
+	float Lift{};
+	float AngularRate{};
+	float Fraction{};
+};
+
+inline float Damping(float Rate, float Step)
+{
+	// Backward Euler. The drag impulse alone cannot reverse relative velocity.
+	return Rate / (1.f + Rate * Step);
+}
+
+inline Response Solve(const Immersion& State, const Properties& Options, float VolumeScale, float Mass, Vector Velocity, float Gravity, float Step)
+{
+	if (!(Mass > 0.f && Gravity > 0.f && Step > 0.f && State.Volume > 0.f && State.Wet > 0.f && State.DisplacedMass > 0.f) ||
+		!ValidFloat(State.Volume) || !ValidFloat(State.Wet) || !ValidFloat(State.DisplacedMass) || !ValidFloat(VolumeScale) ||
+		!ValidFloat(Mass) || !ValidFloat(Gravity) || !ValidFloat(Step) || !Velocity.Finite())
+	{
+		return {};
+	}
+	Response Out;
+	Out.Fraction = std::min(1.f, State.Wet / State.Volume);
+	Out.Center = State.MassMoment * (1.f / State.DisplacedMass);
+	Out.Flow = State.Drag > 0.f ? State.FlowMoment * (1.f / State.Drag) : Vector{};
+	const Vector Relative = Out.Flow - Velocity;
+	const float Scale = VolumeScale / Mass;
+	const float Ratio = State.DisplacedMass * Scale * Options.Buoyancy * (1.f - Options.Permeability);
+	Out.Lift = Mass * Gravity * std::clamp(Ratio, 0.f, 8.f);
+	const float Drag = State.Drag * Scale * Options.Drag * (1.f + 0.15f * std::sqrt(Relative.LengthSquared()));
+	Out.Drag = Relative * (Mass * Damping(Drag, Step));
+	Out.AngularRate = Damping(State.AngularDrag * Scale * Options.AngularDrag, Step);
+	if (!Out.Center.Finite() || !Out.Drag.Finite() || !ValidFloat(Out.AngularRate) || !ValidFloat(Out.Lift))
+	{
+		return {};
+	}
+	return Out;
+}
+} // namespace WaterDisplacement

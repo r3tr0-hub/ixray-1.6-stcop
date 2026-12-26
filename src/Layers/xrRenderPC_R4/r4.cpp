@@ -8,6 +8,7 @@
 #include "../../xrEngine/CustomHUD.h"
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/Environment.h"
+#include "../../Common/WaterView.h"
 #include "SkeletonCustom.h"
 #include "LightTrack.h"
 #include "dxRenderDeviceRender.h"
@@ -148,7 +149,7 @@ static class cl_water_intensity : public RHIShaderConstant::Setup
 		CEnvDescriptor&	E = *g_pGamePersistent->Environment().CurrentEnv;
 		float fValue = E.m_fWaterIntensity;
 
-		RCache.set_c(C, fValue, fValue, fValue, 0);
+		RCache.set_c(C, fValue, fValue, fValue, WaterView::Depth());
 	}
 }	binder_water_intensity;
 

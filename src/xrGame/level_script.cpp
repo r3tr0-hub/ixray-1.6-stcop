@@ -11,6 +11,8 @@
 #include "pch_script.h"
 #include "Level.h"
 #include "ScriptPlacement.h"
+#include "WaterMedia.h"
+#include "../xrPhysics/WaterPhysics.h"
 #include "Actor.h"
 #include "script_game_object.h"
 #include "patrol_path_storage.h"
@@ -1885,6 +1887,20 @@ void CLevel::script_register(lua_State *L)
 	],
 	module(L,"level")
 	[
+		def("water_enabled", &WaterPhysics::Enabled),
+		def("water_at", +[](const Fvector& P) { return WaterPhysics::Query(P).Wet; }),
+		def("water_id", +[](const Fvector& P) { return WaterPhysics::Query(P).Id; }),
+		def("water_surface", +[](const Fvector& P) { return WaterPhysics::Query(P).Surface; }),
+		def("water_depth", +[](const Fvector& P) { return WaterPhysics::Query(P).Depth; }),
+		def("water_flow", +[](const Fvector& P) { return WaterPhysics::Query(P).Flow; }),
+		def("water_density", +[](const Fvector& P) { return WaterPhysics::Query(P).Density; }),
+		def("water_actor_state", +[]() { return g_actor ? g_actor->WaterState() : 0; }),
+		def("water_air", +[]() { return g_actor ? g_actor->AirFraction() : 1.f; }),
+		def("water_head_wet", +[]() { return g_actor && g_actor->HeadUnderwater(); }),
+		def("water_camera_wet", &WaterMedia::CameraWet),
+		def("water_last_event", &WaterMedia::LastEvent),
+		def("water_event_kind", &WaterMedia::EventKind),
+		def("water_event_position", &WaterMedia::EventPoint),
 		class_<enum_exporter<ESPATIAL_TYPE>>("e_spatial_type")
 			.enum_("e_spatial_types")
 			[

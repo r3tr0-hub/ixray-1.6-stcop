@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "Level.h"
+#include "../xrPhysics/WaterPhysics.h"
 #include "ai_space.h"
 #include "level_graph.h"
 #include "moving_objects.h"
@@ -250,6 +251,10 @@ bool CLevel::InitializePhysicsWorld()
 	create_physics_world(!!psDeviceFlags.test(mtPhysics), &ObjectSpace, &Objects);
 	if (physics_world() == nullptr)
 		return false;
+	if (IsGameTypeSingle() && !IsParallel())
+	{
+		WaterPhysics::Load(name().c_str());
+	}
 	if (m_ph_commander_physics_worldstep == nullptr)
 		m_ph_commander_physics_worldstep = new CPHCommander();
 	physics_world()->set_update_callback(m_ph_commander_physics_worldstep);

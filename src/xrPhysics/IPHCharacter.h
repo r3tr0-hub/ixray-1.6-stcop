@@ -10,6 +10,12 @@ class ICollisionDamageInfo;
 class CElevatorState;
 struct SPHNetState;
 
+namespace ActorWater
+{
+	struct Command;
+	struct Feedback;
+}
+
 enum EEnvironment
 {
 	peOnGround,
@@ -127,6 +133,9 @@ public:
 	virtual void SetExternalPush(bool Value) { (void)Value; }
 
 	virtual ~IPHCharacter() = default;
+
+	// Backends without an actor water controller keep their original movement.
+	virtual bool UpdateSwim(const ActorWater::Command&, ActorWater::Feedback&) { return false; }
 };
 
 XRPHYSICS_API IPHCharacter* create_ai_character();

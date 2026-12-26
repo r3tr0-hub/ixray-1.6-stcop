@@ -734,7 +734,7 @@ void CActor::IR_OnKeyboardHold(int dik)
 		break;
 	case kCROUCH:
 		{
-			if( !psActorFlags.test(AF_CROUCH_TOGGLE) )
+			if (ActorWater::Swimming(WaterMode) || !psActorFlags.test(AF_CROUCH_TOGGLE))
 					mstate_wishful |= mcCrouch;
 
 		}break;
@@ -1509,7 +1509,11 @@ void CActor::IR_GamepadKeyHold(int id)
 	{
 		case kCROUCH:
 		{
-			if (Device.dwTimeContinual > (gamepad_crouch_time_global + 1000))
+			if (ActorWater::Swimming(WaterMode))
+			{
+				mstate_wishful |= mcCrouch;
+			}
+			else if (Device.dwTimeContinual > (gamepad_crouch_time_global + 1000))
 			{
 				mstate_wishful |= mcAccel;
 			}

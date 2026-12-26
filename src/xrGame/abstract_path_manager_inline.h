@@ -11,6 +11,7 @@
 #include "ai_space.h"
 #include "graph_engine.h"
 #include "path_manager_params.h"
+#include "SwimNavigation.h"
 
 #define TEMPLATE_SPECIALIZATION template <\
 	typename _Graph,\
@@ -112,6 +113,11 @@ IC	void CAbstractPathManager<ILevelGraph,SBaseParameters<float,u32,u32>,u32,u32>
 
 	before_search			(start_vertex_id,dest_vertex_id);
 	m_failed				= !m_graph->Search(start_vertex_id,dest_vertex_id,m_path,m_evaluator->max_range,m_evaluator->max_iteration_count,m_evaluator->max_visited_node_count);
+	if (!m_failed && m_object)
+	{
+		m_failed = !NpcWater::CheckRoute(*m_graph, m_path, m_evaluator->max_range,
+			m_evaluator->max_iteration_count, m_evaluator->max_visited_node_count);
+	}
 	after_search			();
 	
 	m_current_index			= u32(-1);

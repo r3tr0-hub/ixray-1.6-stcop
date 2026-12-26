@@ -6,6 +6,7 @@
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/IGame_Level.h"
 #include "../../xrEngine/Environment.h"
+#include "../../Common/WaterView.h"
 #include "../../xrEngine/EngineAPI.h"
 #include "../../xrEngine/date_time.h"
 #include "../../xrEngine/Rain.h"
@@ -179,7 +180,7 @@ void FixedConstants::UpdateFrame()
 			cpu_frame.L_hemi_color.set(m.hemi_color);
 			cpu_frame.L_sky_color.set(m.sky_color.x, m.sky_color.y, m.sky_color.z, m.sky_rotation);
 		}
-		cpu_frame.water_intensity.set(m.m_fWaterIntensity, m.m_fWaterIntensity, m.m_fWaterIntensity, 0);
+		cpu_frame.water_intensity.set(m.m_fWaterIntensity, m.m_fWaterIntensity, m.m_fWaterIntensity, WaterView::Depth());
 		cpu_frame.sun_shafts_intensity.set(m.m_fSunShaftsIntensity, m.m_fSunShaftsIntensity, m.m_fSunShaftsIntensity, 0);
 		// no level at the main menu
 		const float snowmask = g_pGameLevel ? (float)g_pGameLevel->UseSnowmask : 0.f;

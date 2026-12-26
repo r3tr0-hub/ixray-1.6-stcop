@@ -1,0 +1,37 @@
+-- Only for an isolated test profile on the modified Zaton lake.
+function save()
+    if level.name() ~= "zaton" or valid_saved_game("qa_water_props") then
+        log1("[water_props] FAIL wrong level or slot already exists")
+        return
+    end
+    get_console():execute("set_actor_position -268,-6.8,110")
+    wait(1400)
+    water_lab.drop(4)
+    wait(5000)
+    water_lab.report()
+    wait(350)
+    if level.water_actor_state() == 3 then
+        get_console():execute("save qa_water_props")
+    end
+end
+
+function restore(wood, drum, steel, neutral)
+    wait(1200)
+    local roles = {"wood", "drum", "steel", "neutral"}
+    local passed = level.name() == "zaton" and level.water_actor_state() == 3
+    for i, id in ipairs({wood, drum, steel, neutral}) do
+        local obj = level.object_by_id(id)
+        if not obj or obj:section() ~= "wp_lab_" .. roles[i] or not obj:get_physics_shell() then
+            log1("[water_props] missing " .. roles[i])
+            passed = false
+        else
+            local p = obj:position()
+            log1(string.format("[water_props] %s #%d xyz=(%.3f %.3f %.3f)", roles[i], id, p.x, p.y, p.z))
+            local valid = (i <= 2 and math.abs(p.y + 7.2) < 0.8)
+                or (i == 3 and p.y < -10.6 and p.y > -11.3)
+                or (i == 4 and p.y < -7.5 and p.y > -11.3)
+            passed = passed and valid
+        end
+    end
+    log1("[water_props] " .. (passed and "PASS" or "FAIL") .. " restored shells")
+end

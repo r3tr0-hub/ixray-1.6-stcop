@@ -95,3 +95,17 @@ if(IXRAY_TESTS AND IXRAY_PHYSICS_BACKEND STREQUAL "Box3D")
 endif()
 
 ixray_split_compile_for_msvc(xrPhysics)
+
+if(IXRAY_TESTS)
+    add_executable(TestWaterVolumes EXCLUDE_FROM_ALL Tests/WaterVolumes.cpp)
+    add_executable(TestSwimMath EXCLUDE_FROM_ALL Tests/SwimMath.cpp)
+    add_executable(TestWaterGeometry EXCLUDE_FROM_ALL ../Editors/Tests/WaterGeometryTests.cpp)
+    set_target_properties(TestWaterVolumes TestSwimMath TestWaterGeometry PROPERTIES FOLDER "Test")
+endif()
+
+if(IXRAY_TESTS AND IXRAY_PHYSICS_BACKEND STREQUAL "ODE")
+    add_executable(TestWaterBuoyancy EXCLUDE_FROM_ALL Tests/WaterBuoyancy.cpp)
+    target_compile_definitions(TestWaterBuoyancy PRIVATE dSINGLE)
+    target_link_libraries(TestWaterBuoyancy PRIVATE ODE)
+    set_target_properties(TestWaterBuoyancy PROPERTIES FOLDER "Test")
+endif()

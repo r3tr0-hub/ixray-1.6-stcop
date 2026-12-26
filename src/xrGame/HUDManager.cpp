@@ -238,6 +238,21 @@ void  CHUDManager::RenderUI()
 		{
 			xrCriticalSectionGuard guard(&ui_lock);
 			pUIGame->Render();
+			CObject* View = g_pGameLevel->CurrentViewEntity();
+			CActor* Player = View ? View->cast_actor() : nullptr;
+			if (Player && Player->ShowAir() && pUIGame->GameIndicatorsShown() && !pUIGame->TopInputReceiver() && psHUD_Flags.is(HUD_DRAW | HUD_DRAW_RT))
+			{
+				Fvector2 At;
+				At.set(UI_BASE_WIDTH * 0.5f, UI_BASE_HEIGHT * 0.79f);
+				UI().ClientToScreenScaled(At);
+				CGameFont* Font = UI().Font().pFontMedium;
+				const float Fraction = Player->AirFraction();
+				Font->SetColor(Fraction <= 0.2f ? 0xffff835e : 0xffa4edff);
+				Font->SetAligment(CGameFont::alCenter);
+				Font->Out(At.x, At.y, "O2   %d%%", static_cast<int>(Fraction * 100.f + 0.5f));
+				Font->SetAligment(CGameFont::alLeft);
+				Font->SetColor(0xffffffff);
+			}
 		}
 
 		m_pHUDTarget->Render();

@@ -1061,6 +1061,80 @@ namespace CompilerSmoke
 }
 #endif
 
+// Companion to the editor integration test. Only consumes a fresh water_lab
+// export. Do not apply cached GUI settings, build all.spawn or register levels.
+static int CompileWaterLab()
+{
+	string_path Root;
+	FS.update_path(Root, _game_levels_, "water_lab");
+	const std::filesystem::path Folder(Root);
+	auto HasData = [&](const char* File)
+	{
+		std::error_code Error;
+		auto Bytes = std::filesystem::file_size(Folder / File, Error);
+		return !Error && Bytes > 0;
+	};
+	if (!HasData("build.prj") || !HasData("level.water") || !HasData("build.aimap") || !HasData("level.spawn"))
+	{
+		Msg("! Water lab: missing editor export.");
+		return 3;
+	}
+	for (const auto& Entry : std::filesystem::directory_iterator(Folder))
+	{
+		const auto Name = Entry.path().filename().string();
+		if (!Entry.is_regular_file() || Entry.is_symlink() || Name == "level" || Name == "level.ai" ||
+			Name.starts_with("level.geom") || Name.starts_with("level.cform") || Name.starts_with("lmap#"))
+		{
+			Msg("! Water lab: expected a fresh editor export. Found %s", Name.c_str());
+			return 4;
+		}
+	}
+
+	gCompilerMode.Files.push_back({"water_lab", true});
+	gCompilerMode.Silent = true;
+	gCompilerMode.CUDA = false;
+	gCompilerMode.ThreadsPerWork = 2;
+	gCompilerMode.LC = true;
+	gCompilerMode.LC_Tess = false;
+	gCompilerMode.LC_sizeLmaps = 512;
+	gCompilerMode.AI = true;
+	gCompilerMode.AI_BuildLevel = true;
+	gCompilerMode.AI_Draft = true;
+	gCompilerMode.AI_Verify = true;
+	GetIterationData().push_back({"xrLC"});
+	GetIterationData().push_back({"xrAI"});
+	for (auto Type : {LCBuildingType::eLC, LCBuildingType::eAI})
+	{
+		gCompilerMode.builder_type = Type;
+		SetActiveIteration(&GetIterationData()[int(Type)]);
+		GetActiveIteration()->status = InProgress;
+		Phase(GetActiveIteration()->iterationName.c_str());
+		xrLogger::FlushLog();
+		if (Type == LCBuildingType::eLC)
+		{
+			StartupLC();
+			if (!HasData("level") || !HasData("level.cform") || !HasData("level.geom"))
+			{
+				Msg("! Water lab: xrLC output is incomplete.");
+				return 5;
+			}
+		}
+		else
+		{
+			StartupAI();
+			if (!HasData("level.ai"))
+			{
+				Msg("! Water lab: xrAI output is incomplete.");
+				return 6;
+			}
+		}
+		PhaseEnd();
+		GetActiveIteration()->status = Complete;
+	}
+	Msg("~ Water lab: xrLC and xrAI finished.");
+	return 0;
+}
+
 int ENTRY_FUNCTION(ENTRY_ARGS)
 {
 #ifndef IXR_WINDOWS
@@ -1078,6 +1152,15 @@ int ENTRY_FUNCTION(ENTRY_ARGS)
 #endif
 
 	Debug._initialize(false);
+	const bool WaterLab = std::string_view(lpCmdLine).starts_with("-water_lab_build ");
+	if (WaterLab)
+	{
+		ignore_error_window = true;
+		if (!std::string_view(lpCmdLine).starts_with("-water_lab_build -fsltx fs.ltx"))
+		{
+			return 2;
+		}
+	}
 
 	const char* fsgame_ltx_name = "-fsltx ";
 	string_path fsgame = "";
@@ -1090,6 +1173,14 @@ int ENTRY_FUNCTION(ENTRY_ARGS)
 
 	Core._initialize("IX-Ray Compilers", nullptr, true, fsgame[0] ? fsgame : nullptr);
 	SEFactoryEntry();
+	if (WaterLab)
+	{
+		const int Result = CompileWaterLab();
+		xrLogger::FlushLog();
+		SEFactoryDestroy();
+		Core._destroy();
+		return Result;
+	}
 
 	Serializer = new CJsonSerializer("xrlevelbuilder.json");
 	Serializer->Read("ai", gCompilerMode.AI);
