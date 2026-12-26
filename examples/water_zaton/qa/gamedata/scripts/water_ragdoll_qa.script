@@ -1,0 +1,134 @@
+-- Disposable single-player test only. Start a fresh deep-Zaton game and run
+-- run_string water_ragdoll_qa.check(). Never target a pre-existing actor/NPC.
+local active
+local section = "sim_default_stalker_1"
+
+local function note(fmt, ...)
+    log1("[water_ragdoll] " .. string.format(fmt, ...))
+end
+
+local function finish(run, ok, reason)
+    run.done = true
+    note("%s %s", ok and "PASS" or "FAIL", reason)
+end
+
+local function finite(value)
+    return value == value and math.abs(value) < 100000
+end
+
+local function inspect(run, shell, now)
+    local n, joints = shell:get_elements_number(), shell:get_joints_number()
+    if n < 3 or joints < 2 then return end
+    if not run.first then
+        run.first, run.links, run.joints = now, n, joints
+    end
+    if run.links ~= n or run.joints ~= joints then
+        return finish(run, false, "shell topology changed")
+    end
+    local wet, mobile, mass, depth, peak = 0, 0, 0, 0, 0
+    local bottom, top = 100000, -100000
+    local velocity = vector():set(0,0,0)
+    for i = 0, n-1 do
+        local element = shell:get_element_by_order(i)
+        local m = element:get_mass()
+        local transform = element:global_transform()
+        local p = transform.c
+        element:get_linear_vel(velocity)
+        if not (finite(p.x) and finite(p.y) and finite(p.z) and finite(m) and m > 0 and
+                finite(velocity.x) and finite(velocity.y) and finite(velocity.z)) then
+            return finish(run, false, "invalid transform, mass or velocity")
+        end
+        local speed = math.sqrt(velocity.x^2 + velocity.y^2 + velocity.z^2)
+        if speed > 80 or math.abs(p.x+266) > 15 or math.abs(p.z-112) > 15 or p.y < -13 or p.y > 0 then
+            return finish(run, false, "link escaped the test area")
+        end
+        if not element:is_fixed() then
+            mobile = mobile + 1
+            if level.water_at(p) and level.water_id(p) == 1 then
+                wet = wet + 1
+                depth = math.max(depth, level.water_depth(p))
+            end
+        end
+        bottom, top = math.min(bottom, p.y), math.max(top, p.y)
+        peak, mass = math.max(peak, speed), mass+m
+    end
+    run.max_wet, run.max_depth = math.max(run.max_wet, wet), math.max(run.max_depth, depth)
+    run.peak = math.max(run.peak, peak)
+    if wet >= 2 and depth > 0.05 then
+        if not run.entered then run.entered = now end
+        run.wet_samples = run.wet_samples + 1
+    end
+    if now >= run.report then
+        note("t=%.3f id=%d links=%d joints=%d mobile=%d wet=%d y=[%.3f,%.3f] speed=%.3f depth=%.3f",
+            (now-run.start)*0.001, run.id, n, joints, mobile, wet, bottom, top, peak, depth)
+        run.report = now + 350
+    end
+    if now-run.first >= 3100 and run.entered and now-run.entered >= 1200 then
+        local ok = mobile >= 3 and run.max_wet >= 2 and run.max_depth > 0.05 and
+            run.wet_samples >= 5 and run.peak > 0.1 and top-bottom < 3
+        return finish(run, ok, string.format("id=%d links=%d joints=%d mass=%.2f max_wet=%d wet_samples=%d depth=%.3f peak_speed=%.3f",
+            run.id, n, joints, mass, run.max_wet, run.wet_samples, run.max_depth, run.peak))
+    end
+end
+
+function check()
+    if active or not IsGameTypeSingle() or level.name() ~= "zaton" or not alife() or
+        not level.water_enabled() or not system_ini():section_exist(section) or
+        level.water_id(vector():set(-266,-10.9,112)) ~= 1 then
+        note("FAIL requires a fresh isolated deep-Zaton game")
+        return
+    end
+    local run = {start=time_global(), report=0, peak=0, max_wet=0, max_depth=0, wet_samples=0}
+    active = run
+    note("BEGIN %s",section)
+    RegisterScriptCallback("actor_on_update", function()
+        if run.done then return end
+        local actor, now = db.actor, time_global()
+        if level.name() ~= "zaton" or not actor or not actor:alive() or not alife() then
+            return finish(run, false, "test session ended")
+        end
+        if now-run.start > 10500 then
+            return finish(run, false, string.format("timeout id=%s killed=%s links=%s wet=%d",
+                tostring(run.id), tostring(run.killed), tostring(run.links), run.max_wet))
+        end
+        if not run.placed then
+            db.actor:set_actor_position(vector():set(-268,-6.8,110))
+            run.placed = now
+            return
+        end
+        if not run.id then
+            if now-run.placed < 350 or not level.valid_vertex_id(actor:level_vertex_id()) then return end
+            local a = actor:position()
+            if math.abs(a.x+268)>2 or math.abs(a.z-110)>2 then return end
+            local pos = vector():set(-266,-6.45,112)
+            local ent = alife():create(section, pos, actor:level_vertex_id(), actor:game_vertex_id())
+            if not ent or ent:section_name() ~= section or ent.id == actor:id() or ent.id == 65535 then
+                return finish(run, false, "test NPC creation")
+            end
+            run.id, run.name = ent.id, ent:name()
+            note("created id=%d name=%s",run.id,run.name)
+            return
+        end
+        local ent = alife():object(run.id, true)
+        if not ent or ent.id ~= run.id or ent:section_name() ~= section or ent:name() ~= run.name then
+            return finish(run, false, "test NPC identity changed")
+        end
+        local npc = level.object_by_id(run.id)
+        if not npc then return end
+        if npc:id() ~= run.id or npc:section() ~= section or npc:id() == actor:id() then
+            return finish(run, false, "wrong online object")
+        end
+        if not run.killed then
+            if not npc:alive() then return finish(run, false, "test NPC already dead") end
+            -- ALife may snap the living object to an AI node at spawn.
+            npc:set_npc_position(vector():set(-266,-6.45,112))
+            run.killed = true
+            npc:kill(npc)
+            note("ragdoll request id=%d",run.id)
+            return
+        end
+        if npc:alive() then return end
+        local shell = npc:get_physics_shell()
+        if shell then inspect(run, shell, now) end
+    end)
+end

@@ -144,7 +144,7 @@ void ShellState::Transition(bool NowWet, float Step)
 
 static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vector Origin, float Radius, float Step)
 {
-	Cache.Bodies.clear();
+	Cache.Bodies.resize(Elements.size());
 	Cache.Shapes.clear();
 	const auto* Holder = Elements.front()->PhysicsRefObject();
 	if (Cache.Owner != Holder)
@@ -164,13 +164,21 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 
 	float Volume = 0.f;
 	float Wet = 0.f;
+	u32 Slot = 0;
 	for (CPHElement* Element : Elements)
 	{
+		auto& Entry = Cache.Bodies[Slot++];
+		if (Entry.Element != Element)
+			Entry = {};
+		Entry.Element = Element;
+		Entry.State = {};
+		Entry.Footprint = 0.f;
+		Entry.ImpactCooldown = std::max(0.f, Entry.ImpactCooldown - Step);
 		if (!Element->CanDisplaceWater())
 		{
+			Entry.WasWet = false;
 			continue;
 		}
-		ElementSample& Entry = Cache.Bodies.emplace_back(ElementSample{Element, {}});
 		const u16 Count = Element->numberOfGeoms();
 		for (u16 I = 0; I < Count; ++I)
 		{
@@ -195,20 +203,29 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 	const float Gravity = inl_ph_world().Gravity();
 	const float Threshold = Cache.Wet ? 0.00005f : 0.0005f;
 	const bool NowWet = Volume > 0.f && Wet > Threshold * Volume;
-	const bool Entering = !Cache.Wet && NowWet && Cache.Cooldown <= 0.f;
 	float Peak = -1.f;
 	float SurfaceSpeed = 0.f;
-	for (const ElementSample& Entry : Cache.Bodies)
+	for (ElementSample& Entry : Cache.Bodies)
 	{
-		dBodyID Body = Entry.Element->get_body();
 		const Immersion& State = Entry.State;
-		if (!dBodyIsEnabled(Body) || !(State.Wet > 0.f))
+		// Different links can hit the surface many ticks apart. Keep the
+		// overall event for effects, but compute impact for each rigid body.
+		const bool WetLink = State.Wet > State.Volume * (Entry.WasWet ? 0.00005f : 0.0005f);
+		const bool Entering = WetLink && !Entry.WasWet && Entry.ImpactCooldown == 0.f;
+		Entry.WasWet = WetLink;
+		if (!(State.Wet > 0.f))
+			continue;
+		dBodyID Body = Entry.Element->get_body();
+		if (!dBodyIsEnabled(Body))
 		{
 			continue;
 		}
+		if (Entering)
+			Entry.ImpactCooldown = 0.18f;
 		const float Mass = Body->mass.mass;
 		const Vector Velocity = FromODE(dBodyGetLinearVel(Body));
-		Response Result = Solve(State, Cache.Options, Scale, Mass, Velocity, Gravity, Step);
+		Response Result = Solve(State, Cache.Options, Scale, Mass, Velocity, Gravity, Step,
+			FreeHeaveArea(Body, Entry.Footprint, Gravity));
 		const float Impact = WaterDisplacement::Entry(Result, Velocity, Entry.Footprint, State.DisplacedMass / State.Wet,
 			Mass, Step, Cache.Options.Drag, Entering);
 		if (!Apply(Body, Result, Origin, Step))
@@ -273,6 +290,11 @@ void CPHShell::TuneWater(float Step)
 	}
 	else if (WaterState)
 	{
+		for (auto& Link : WaterState->Bodies)
+		{
+			Link.WasWet = false;
+			Link.ImpactCooldown = std::max(0.f, Link.ImpactCooldown - Step);
+		}
 		WaterState->Transition(false, Step);
 	}
 	WaterPhysics::AddBodyTime(std::chrono::duration<float, std::milli>(Clock::now() - Start).count());

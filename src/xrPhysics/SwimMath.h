@@ -60,11 +60,17 @@ namespace ActorWater
 		bool AirHud = true;
 		bool Classic = true;
 		bool AutoExit = true;
+		bool Inertial = true;
+		float StrokePower = 38.f;
+		float CoastLoss = 1.12f;
+		float LungSeconds = 7.f;
+		float RefillDelay = 0.5f;
 
 		static Parameters SurfaceAssist()
 		{
 			Parameters Value;
 			Value.Classic = false;
+			Value.Inertial = false;
 			Value.AutoExit = false;
 			Value.Speed = 2.8f;
 			Value.VerticalSpeed = 2.1f;
@@ -89,6 +95,23 @@ namespace ActorWater
 		const float Available = Air * CapacitySeconds;
 		Air = std::max(0.f, Air - Step / CapacitySeconds);
 		return std::max(0.f, Step - Available);
+	}
+
+	// The lower fraction is a lungful, the upper fraction is the reserve.
+	// This ordering allows old saves to represent both using their original
+	// single number, even when equipment changes the total duration.
+	inline float BreatheReserve(float& Air, float& DryClock, bool Submerged, float Step,
+		float CapacitySeconds, const Parameters& Settings)
+	{
+		if (Submerged)
+			DryClock = 0.f;
+		if (Submerged || !Settings.Inertial || Settings.LungSeconds <= 0.f)
+			return Breathe(Air, Submerged, Step, CapacitySeconds, Settings.RecoverySeconds);
+		const float Lung = std::clamp(Settings.LungSeconds / Settings.BreathSeconds, 0.f, 1.f);
+		const float Hold = std::clamp(Settings.RefillDelay - DryClock, 0.f, Step);
+		DryClock = std::min(Settings.RefillDelay, DryClock + Step);
+		Air = std::min(1.f, std::max(Lung, Air) + (1.f - Lung) * (Step - Hold) / Settings.RecoverySeconds);
+		return 0.f;
 	}
 
 	inline float VerticalTarget(float Input, float EyeDepth, const Parameters& Settings)
@@ -116,11 +139,49 @@ namespace ActorWater
 		float X, Y, Z;
 	};
 
+	// Damping acts on existing momentum. A stroke adds thrust along the
+	// chosen bearing, without cancelling transverse momentum immediately.
+	inline Velocity Glide(Velocity Current, Velocity Input, float EyeDepth, float Drag,
+		float Step, const Parameters& Settings, bool Idle)
+	{
+		const float Loss = Settings.CoastLoss + std::max(0.f, Drag);
+		const float Keep = std::exp(-Loss * Step);
+		Velocity Out{Current.X * Keep, Current.Y * Keep, Current.Z * Keep};
+		if (Idle)
+		{
+			// A coasting swimmer starts sinking only as the forward speed
+			// dissipates. The vertical drift remains relative to the flow.
+			const float Flat2 = Out.X * Out.X + Out.Z * Out.Z;
+			const float Room = std::sqrt(std::max(0.f, Settings.IdleSink * Settings.IdleSink - Flat2));
+			const float Sink = Settings.IdleSink * std::min(1.f, Settings.StrokePower / Settings.Speed * Step);
+			Out.Y -= std::clamp(Room + Out.Y, 0.f, Sink);
+			return Out;
+		}
+
+		const Velocity Target{Input.X * Settings.Speed, Input.Y * Settings.VerticalSpeed, Input.Z * Settings.Speed};
+		const float Length = std::sqrt(Target.X * Target.X + Target.Y * Target.Y + Target.Z * Target.Z);
+		const float Speed = std::sqrt(Out.X * Out.X + Out.Y * Out.Y + Out.Z * Out.Z);
+		const float Drive = Settings.StrokePower * Step / std::max(Settings.Speed, Settings.VerticalSpeed);
+		const float Fraction = std::clamp((Length - Speed) / std::max(Length, 0.00001f), 0.f, Drive);
+		Out.X += Target.X * Fraction;
+		Out.Y += Target.Y * Fraction;
+		Out.Z += Target.Z * Fraction;
+		if (Input.Y > 0.f)
+		{
+			// Tuck at the surface instead of jumping out of open water.
+			const float Offset = EyeDepth + Settings.Freeboard;
+			Out.Y = std::min(Out.Y, std::max(-0.9f, Offset * 5.f));
+		}
+		return Out;
+	}
+
 	inline Velocity Stroke(Velocity Current, Velocity Input, float EyeDepth, float Drag,
 		float Step, const Parameters& Settings)
 	{
 		const float Effort2 = Input.X * Input.X + Input.Y * Input.Y + Input.Z * Input.Z;
 		const bool Idle = Effort2 < 0.0004f;
+		if (Settings.Inertial)
+			return Glide(Current, Input, EyeDepth, Drag, Step, Settings, Idle);
 		// Inertia is retained through turns. Releasing the controls lets the
 		// player settle towards the bottom, but a horizontal stroke holds depth.
 		const float Resistance = std::max(0.f, Drag);

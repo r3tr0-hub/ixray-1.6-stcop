@@ -11,6 +11,7 @@ namespace ActorWater
 		Fvector Direction;
 		float HeadHeight = 1.55f;
 		float LedgeRise = 0.f;
+		Fvector DeckVelocity{0.f, 0.f, 0.f};
 		float BreathSeconds = 16.f;
 		bool Enabled = false;
 		bool Wet = false;

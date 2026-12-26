@@ -17,6 +17,9 @@
 #include "PHDynamicData.h"
 #include "WaterDisplacement.h"
 #include "../WaterPhysics.h"
+#include "../../xrCore/Collision/xr_area.h"
+#include "../../xrEngine/GameMtlLib.h"
+#include "../../3rd-party/ode/include/ode/rotation.h"
 
 //#include "characterphysicssupport.h"
 ///////////////////////////////////////////////////////////////////////////////////
@@ -87,6 +90,239 @@ void CPHCapture::PhDataUpdate(dReal step)
 	}
 }
 
+bool phcapture_water_action(IPHCapture* capture, EWaterCarryAction action)
+{
+	auto* held = capture ? smart_cast<CPHCapture*>(capture) : nullptr;
+	return held && held->WaterCarryAction(action);
+}
+
+namespace
+{
+bool WaterCarryFrame(Fmatrix& frame)
+{
+	Fvector forward = Device.vCameraDirection;
+	Fvector right, up;
+	if (!_valid(forward) || !_valid(Device.vCameraTop) || forward.square_magnitude() < 0.5f)
+		return false;
+	forward.normalize();
+	right.crossproduct(Device.vCameraTop, forward);
+	if (right.square_magnitude() < 0.5f)
+		return false;
+	right.normalize();
+	up.crossproduct(forward, right);
+	frame.set(right, up, forward, Fvector().set(0.f, 0.f, 0.f));
+	return true;
+}
+
+// The liquid surface and other passable triangles must not block the arm.
+// All actual contacts, including those with moving props, stay in ODE.
+float WaterCarryFreePath(Fvector start, const Fvector& dir, float distance)
+{
+	float walked = 0.f;
+	for (int i = 0; i < 8 && distance - walked > EPS_L; ++i)
+	{
+		collide::rq_result hit;
+		if (!inl_ph_world().ObjectSpace().RayPick(start, dir, distance - walked, collide::rqtStatic, hit, nullptr))
+			return distance;
+
+		const auto& tri = hit.GetStatic()->tris[hit.element];
+		const auto* material = GMLibrary().GetMaterialByIdx(tri.material);
+		if (!material->Flags.test(SGameMtl::flPassable | SGameMtl::flLiquid))
+			return walked + hit.range;
+		const float skip = hit.range + 0.002f;
+		start.mad(dir, skip);
+		walked += skip;
+	}
+	return std::min(distance, walked);
+}
+
+// Angular spring in world space, followed by multiplication by the complete
+// local inertia tensor. A blocked prop collides normally and cannot snap to
+// its target orientation. The shortest quaternion arc also handles half-turns.
+void WaterCarryTorque(dBodyID body, const Fmatrix& desired, float step)
+{
+	dMatrix3 matrix{};
+	PHDynamicData::FMXtoDMX(desired, matrix);
+	dQuaternion target, error;
+	dQfromR(target, matrix);
+	dQMultiply2(error, target, dBodyGetQuaternion(body));
+	const dReal* spin = dBodyGetAngularVel(body);
+	const float sign = error[0] < 0 ? -1.f : 1.f;
+	const float stiffness = 145.f, damping = 24.f;
+	const float gain = 1.f / (1.f + step * (damping + stiffness * step));
+	dVector3 acceleration{}, local{}, torque{};
+	for (int i = 0; i != 3; ++i)
+	{
+		const float value = (2.f * sign * stiffness * float(error[i + 1])
+			- (damping + step * stiffness) * float(spin[i])) * gain;
+		acceleration[i] = std::clamp(value, -90.f, 90.f);
+	}
+	dMass mass;
+	dBodyGetMass(body, &mass);
+	dMULTIPLY1_331(local, dBodyGetRotation(body), acceleration);
+	dMULTIPLY0_331(torque, mass.I, local);
+	dBodyAddRelTorque(body, torque[0], torque[1], torque[2]);
+}
+} // namespace
+
+bool CPHCapture::SupportsActor(CPHElement& element) const
+{
+	Fvector feet;
+	m_character->GetPosition(feet);
+	float lo, hi;
+	element.get_Extensions(Fvector().set(0.f, 1.f, 0.f), feet.y, lo, hi);
+	if (lo > 0.06f || hi < -0.07f || hi > m_character->FootRadius() + 0.16f)
+		return false;
+
+	// Conservative support test against the footprint of the actor's foot.
+	// Also catches a sleeping body before its first contact callback fires.
+	const float radius = m_character->FootRadius() + 0.025f;
+	element.get_Extensions(Fvector().set(1.f, 0.f, 0.f), feet.x, lo, hi);
+	if (lo > radius || hi < -radius)
+		return false;
+	element.get_Extensions(Fvector().set(0.f, 0.f, 1.f), feet.z, lo, hi);
+	return lo <= radius && hi >= -radius;
+}
+
+bool CPHCapture::BeginWaterCarry(CPHElement& element)
+{
+	if (!element.numberOfGeoms() || !WaterCarryFrame(m_camera_rotation) || SupportsActor(element))
+		return false;
+	Fmatrix current, inverse;
+	current.identity();
+	PHDynamicData::DMXtoFMX(dBodyGetRotation(element.get_body()), current);
+	for (const Fvector& axis : {current.i, current.j, current.k})
+	{
+		float lo, hi;
+		element.get_Extensions(axis, element.mass_Center().dotproduct(axis), lo, hi);
+		if (!(hi > lo && hi - lo <= 3.25f))
+			return false;
+	}
+	inverse.transpose(m_camera_rotation);
+	m_rel_rotation.mul(inverse, current);
+	m_rel_rotation_valid = true;
+	return true;
+}
+
+bool CPHCapture::WaterCarryAction(EWaterCarryAction action)
+{
+	if (!m_water_carry || e_state != cstCaptured)
+		return false;
+	if (action == EWaterCarryAction::Release)
+	{
+		Release();
+		return true;
+	}
+	if (action == EWaterCarryAction::Throw)
+	{
+		// Defer the impulse to the next fixed physics step.
+		m_waterThrowPending = true;
+		return true;
+	}
+	Fmatrix turn;
+	if (action == EWaterCarryAction::Turn)
+		turn.rotateY(PI / 4.f);
+	else
+		turn.rotateX(PI / 4.f);
+	RotateTarget(turn);
+	Msg("* Water: rotated carried object axis=%s", action == EWaterCarryAction::Turn ? "up" : "right");
+	return true;
+}
+
+void CPHCapture::UpdateWaterCarry(CPHElement& element, dReal step)
+{
+	if (!WaterPhysics::Enabled() || Invalid() || !element.CanDisplaceWater() || !m_character ||
+		!m_character->PhysicsRefObject() || !WaterCarryFrame(m_camera_rotation) || SupportsActor(element))
+	{
+		Release();
+		return;
+	}
+
+	const Fvector center = element.mass_Center();
+	const Fvector& front = m_camera_rotation.k;
+	const Fvector& side = m_camera_rotation.i;
+	const Fvector& vertical = m_camera_rotation.j;
+	const Fvector eye = Device.vCameraPosition;
+	if (!_valid(center) || !_valid(eye) || eye.distance_to_sqr(center) > 3.5f * 3.5f ||
+		center.distance_to_sqr(m_character->PhysicsRefObject()->ObjectXFORM().c) > 4.f * 4.f)
+	{
+		Release();
+		return;
+	}
+
+	float nearZ, farZ, left, right, bottom, top;
+	element.get_Extensions(front, center.dotproduct(front), nearZ, farZ);
+	element.get_Extensions(side, center.dotproduct(side), left, right);
+	element.get_Extensions(vertical, center.dotproduct(vertical), bottom, top);
+
+	// Measure from the near face rather than fixing the centre at arm's length.
+	const float arm = std::clamp(0.82f - nearZ, 0.85f, 2.45f);
+	Fvector origin;
+	origin.mad(eye, vertical, -0.11f);
+	float clearance = arm + farZ + 0.35f;
+	clearance = WaterCarryFreePath(origin, front, clearance);
+	for (float x : { left, right })
+		for (float y : { bottom, top })
+		{
+			Fvector corner;
+			corner.mad(origin, side, x * 0.85f);
+			corner.mad(vertical, y * 0.85f);
+			clearance = WaterCarryFreePath(corner, front, clearance);
+		}
+	const float available = clearance - farZ - 0.055f;
+	const float minimum = std::max(0.26f, m_character->FootRadius() + 0.04f - nearZ);
+	const float reach = std::min(arm, available);
+	Fvector error;
+	error.mad(origin, front, std::max(0.15f, reach));
+	error.sub(center);
+
+	if (!_valid(error) || error.square_magnitude() > 2.3f * 2.3f)
+	{
+		Release();
+		return;
+	}
+	m_waterBlockedTime = (reach < minimum || error.square_magnitude() > 0.85f * 0.85f)
+		? m_waterBlockedTime + float(step) : 0.f;
+	if (m_waterBlockedTime > 0.36f)
+	{
+		Release();
+		return;
+	}
+
+	element.Enable();
+	dBodyID body = element.get_body();
+	const auto* velocity = dBodyGetLinearVel(body);
+	if (m_waterThrowPending)
+	{
+		const float ahead = center.dotproduct(front) - origin.dotproduct(front);
+		if (ahead > minimum && available > ahead + 0.10f && error.square_magnitude() < 0.55f * 0.55f)
+		{
+			const float mass = element.getMass();
+			const float speed = std::clamp(28.f / std::sqrt(mass), 4.5f, 11.f);
+			Fvector launch;
+			launch.set(float(velocity[0]), float(velocity[1]), float(velocity[2]));
+			launch.mad(front, speed);
+			Fvector spin;
+			spin.mul(side, -0.72f * speed);
+			spin.mad(vertical, 0.38f * speed);
+			dBodySetLinearVel(body, VPUSH(launch));
+			dBodySetAngularVel(body, VPUSH(spin));
+			Msg("* Water: threw carried object mass=%.3f delta_v=%.3f spin=%.3f", mass, speed, spin.magnitude());
+		}
+		else
+			Msg("* Water: throw blocked, released object");
+		Release();
+		return;
+	}
+
+	const auto force = WaterDisplacement::CarryAcceleration({error.x, error.y, error.z},
+		{velocity[0], velocity[1], velocity[2]}, ph_world->Gravity(), step) * element.getMass();
+	dBodyAddForce(body, force.X, force.Y, force.Z);
+	Fmatrix desired;
+	desired.mul(m_camera_rotation, m_rel_rotation);
+	WaterCarryTorque(body, desired, float(step));
+}
+
 void CPHCapture::PhTune(dReal step)
 {
 	if(e_state == cstFree)
@@ -99,28 +335,7 @@ void CPHCapture::PhTune(dReal step)
 
 	if (m_water_carry && e_state == cstCaptured)
 	{
-		if (!WaterPhysics::Enabled() || Invalid() || !elem->CanDisplaceWater())
-		{
-			Release();
-			return;
-		}
-		Fvector Error, Center;
-		elem->GetGlobalPositionDynamic(&Center);
-		Error.mad(Device.vCameraPosition, Device.vCameraDirection, 1.12f);
-		Error.y -= 0.12f;
-		Error.sub(Center);
-		if (!_valid(Error) || Error.square_magnitude() > 2.3f * 2.3f ||
-			Center.distance_to_sqr(m_character->PhysicsRefObject()->ObjectXFORM().c) > 3.5f * 3.5f)
-		{
-			Release();
-			return;
-		}
-		elem->Enable();
-		dBodyID Body = elem->get_body();
-		const auto* V = dBodyGetLinearVel(Body);
-		const auto Force = WaterDisplacement::CarryAcceleration({Error.x, Error.y, Error.z}, {V[0], V[1], V[2]},
-			ph_world->Gravity(), step) * elem->getMass();
-		dBodyAddForce(Body, Force.X, Force.Y, Force.Z);
+		UpdateWaterCarry(*elem, step);
 		return;
 	}
 

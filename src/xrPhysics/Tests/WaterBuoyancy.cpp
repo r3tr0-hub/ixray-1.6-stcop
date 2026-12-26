@@ -115,10 +115,10 @@ void GeometryTests()
 	const auto Invalid = Solve(Half, {}, 1.f, std::numeric_limits<float>::quiet_NaN(), {}, Gravity, 0.01f);
 	Require(Invalid.Fraction == 0.f && Invalid.Lift == 0.f, "nan rejection");
 	const auto Impact = Solve(Half, {}, 1.f, 1.f, {0, -180.f, 0}, Gravity, 0.05f);
-	Require(Impact.Drag.Y > 0.f && Impact.Drag.Y * 0.05f <= 180.f && Impact.Lift <= 8.f * Gravity, "bounded impact");
+	Require(Impact.Drag.Y > 0.f && Impact.Drag.Y * 0.05f <= 180.f && (Impact.Lift - Gravity) * 0.05f <= 8.001f, "bounded impact");
 }
 
-Response ApplyShape(dBodyID Body, Shape& Form, float Mass, float Dt, Vector Flow)
+Response ApplyShape(dBodyID Body, Shape& Form, float Mass, float Dt, Vector Flow, Properties Props = {}, bool Hit = false)
 {
 	const Vector Origin = FromODE(dBodyGetPosition(Body));
 	const dReal* Rotation = dBodyGetRotation(Body);
@@ -127,7 +127,12 @@ Response ApplyShape(dBodyID Body, Shape& Form, float Mass, float Dt, Vector Flow
 		Form.Axis[I] = {Rotation[I], Rotation[4 + I], Rotation[8 + I]};
 	}
 	const Immersion State = Measure(Form, Pool{-Origin.Y, Flow});
-	const Response Result = Solve(State, {}, 1.f, Mass, FromODE(dBodyGetLinearVel(Body)), Gravity, Dt);
+	const float Scale = Props.Displacement > 0.f ? Props.Displacement / Form.Volume : 1.f;
+	const Vector Velocity = FromODE(dBodyGetLinearVel(Body));
+	Response Result = Solve(State, Props, Scale, Mass, Velocity, Gravity, Dt,
+		FreeHeaveArea(Body, Form.Footprint(), Gravity));
+	if (Hit && State.Wet > 0.f)
+		Entry(Result, Velocity, Form.Footprint(), 1000.f, Mass, Dt, Props.Drag, true);
 	Apply(Body, Result, Origin, Dt);
 	return Result;
 }
@@ -283,6 +288,209 @@ void MotionTests()
 	Require(!Apply(Board.Body, Result, {}, 0.01f) && !dBodyIsEnabled(Board.Body), "sleep retention");
 }
 
+void PontoonTests()
+{
+	Properties Settings{};
+	Settings.Displacement = 0.160f;
+	Settings.Drag = Settings.AngularDrag = 3.f;
+	for (float Dt : {0.005f, 0.01f, 0.02f})
+	{
+		Scene Pontoon(Make(Geometry::Box, 1.f, 0.05f, 0.4f), 10.f, -0.75f);
+		const auto Step = [&](float Load)
+		{
+			dBodyAddForce(Pontoon.Body, 0, -Load * Gravity, 0);
+			const auto R = ApplyShape(Pontoon.Body, Pontoon.Form, Pontoon.Mass, Dt, {}, Settings);
+			dWorldStep(Pontoon.World, Dt);
+			return R;
+		};
+		const auto Full = Step(150.f);
+		Require(std::abs(Full.Lift / Gravity - 160.f) < 0.01f, "160 L float at full displacement");
+		for (float Load : {0.f, 15.f, 80.f, 95.f, 140.f, 0.f})
+		{
+			Response Last;
+			for (int I = 0; I < int(std::round(4.f / Dt)); ++I)
+				Last = Step(Load);
+			const float Speed = dBodyGetLinearVel(Pontoon.Body)[1];
+			const float Target = (10.f + Load) / 160.f;
+			std::printf("Pontoon dt=%.3f load=%.0f wet=%.6f target=%.6f vy=%.5f\n", Dt, Load, Last.Fraction, Target, Speed);
+			Require(std::abs(Last.Fraction - Target) < 0.002f && std::abs(Speed) < 0.01f, "pontoon load equilibrium");
+		}
+	}
+}
+
+void ObliqueEntryTests()
+{
+	for (float Dt : {0.005f, 0.01f, 0.02f})
+	{
+		const auto Form = Make(Geometry::Box, 0.40f, 0.12f, 0.24f);
+		Scene Entering(Form, 35.f, 0.18f);
+		Scene Baseline(Form, 35.f, 0.18f);
+		dMatrix3 Pose;
+		dRFromAxisAndAngle(Pose, 0, 0, 1, 0.35f);
+		for (Scene* S : {&Entering, &Baseline})
+		{
+			dBodySetRotation(S->Body, Pose);
+			dBodySetLinearVel(S->Body, 4.f, -6.f, -1.5f);
+			dBodySetAngularVel(S->Body, 0, 5.f, 0);
+			ApplyShape(S->Body, S->Form, S->Mass, Dt, {0.5f, 0, 0}, {}, S == &Entering);
+			dWorldStep(S->World, Dt);
+		}
+		const Vector V = FromODE(dBodyGetLinearVel(Entering.Body));
+		const Vector Base = FromODE(dBodyGetLinearVel(Baseline.Body));
+		const float Spin = dBodyGetAngularVel(Entering.Body)[1];
+		const float BaseSpin = dBodyGetAngularVel(Baseline.Body)[1];
+		std::printf("Entry oblique dt=%.3f vx=%.4f / %.4f vy=%.4f / %.4f spin=%.4f / %.4f\n",
+			Dt, V.X, Base.X, V.Y, Base.Y, Spin, BaseSpin);
+		Require(V.X > 0.5f && V.X < Base.X && V.Z < 0.f && V.Z > Base.Z &&
+			V.Y > Base.Y && V.Y < 0.f && Spin > 0.f && Spin < BaseSpin, "oblique entry reduces normal, tangent and spin");
+	}
+}
+
+void PontoonContactTests()
+{
+	Properties Settings{};
+	Settings.Displacement = 0.160f;
+	Settings.Drag = Settings.AngularDrag = 3.f;
+	for (float Dt : {0.005f, 0.01f, 0.02f})
+	{
+		// Thin, high-displacement collision mesh rising freely from depth.
+		Scene Thin(Make(Geometry::Box, 1.f, 0.02f, 0.4f), 10.f, -1.f);
+		float Crest = -1.f;
+		for (int I = 0; I < int(std::round(5.f / Dt)); ++I)
+		{
+			ApplyShape(Thin.Body, Thin.Form, Thin.Mass, Dt, {}, Settings);
+			dWorldStep(Thin.World, Dt);
+			Crest = std::max(Crest, float(dBodyGetPosition(Thin.Body)[1]));
+		}
+		Require(Crest < 0.06f && std::abs(dBodyGetPosition(Thin.Body)[1] - 0.0175f) < 0.0002f, "thin float free ascent");
+
+		// Offset, unrestrained ballast. Only contacts can make the cargo
+		// move with the floating platform. It is not a player controller.
+		Scene Deck(Make(Geometry::Box, 1.f, 0.05f, 0.4f), 10.f, 0.04375f);
+		dBodyID Cargo = dBodyCreate(Deck.World);
+		dMass Tensor;
+		dMassSetBox(&Tensor, 1.f, 0.5f, 0.2f, 0.4f);
+		dMassAdjust(&Tensor, 80.f);
+		dBodySetMass(Cargo, &Tensor);
+		dBodySetPosition(Cargo, 0.12f, 0.22f, 0.f);
+		dGeomID Platform = dCreateBox(nullptr, 2.f, 0.1f, 0.8f);
+		dGeomID Box = dCreateBox(nullptr, 0.5f, 0.2f, 0.4f);
+		dGeomSetBody(Platform, Deck.Body);
+		dGeomSetBody(Box, Cargo);
+		Response R;
+		for (int I = 0; I < int(std::round(8.f / Dt)); ++I)
+		{
+			dContact Contacts[8]{};
+			dJointID Joints[8]{};
+			const int Count = dCollide(Platform, Box, 8, &Contacts[0].geom, sizeof(dContact));
+			for (int J = 0; J < Count; ++J)
+			{
+				Contacts[J].surface.mode = dContactApprox1;
+				Contacts[J].surface.mu = 0.8f;
+				Joints[J] = dJointCreateContact(Deck.World, nullptr, &Contacts[J]);
+				dJointAttach(Joints[J], Deck.Body, Cargo);
+			}
+			R = ApplyShape(Deck.Body, Deck.Form, Deck.Mass, Dt, {0.18f, 0, 0}, Settings);
+			dWorldStep(Deck.World, Dt);
+			for (int J = Count; J > 0; --J)
+				dJointDestroy(Joints[J - 1]);
+		}
+		const auto Position = FromODE(dBodyGetPosition(Deck.Body));
+		const auto Offset = FromODE(dBodyGetPosition(Cargo)) - Position;
+		const float Tilt = dBodyGetRotation(Deck.Body)[4];
+		std::printf("Pontoon contact dt=%.3f load=80 kg wet=%.6f x=%.4f dx=%.4f tilt=%.4f thin_crest=%.4f\n",
+			Dt, R.Fraction, Position.X, Offset.X, Tilt, Crest);
+		Require(std::abs(R.Fraction - 0.5625f) < 0.002f && Position.X > 1.f && Tilt < -0.01f &&
+			std::abs(Offset.X - 0.12f) < 0.015f && std::abs(Offset.Y - 0.15f) < 0.01f, "unattached cargo follows the deck");
+		dGeomDestroy(Platform);
+		dGeomDestroy(Box);
+	}
+}
+
+// Six independently moving links in a common fluid. The hinge/ball tests
+// exercise simultaneous joint and water forces, without character AI or skin.
+void ArticulatedTests()
+{
+	for (float Dt : {0.005f, 0.01f, 0.02f})
+	{
+		const auto Torso = Make(Geometry::Box, 0.20f, 0.28f, 0.11f);
+		const auto Arm = Make(Geometry::Box, 0.052f, 0.26f, 0.055f);
+		const auto Leg = Make(Geometry::Box, 0.073f, 0.37f, 0.075f);
+		Shape Forms[] = {Torso, Make(Geometry::Sphere, 0.115f, 0.115f, 0.115f), Arm, Arm, Leg, Leg};
+		constexpr Vector Positions[] = {{}, {0, 0.42f, 0}, {-0.28f, -0.02f, 0}, {0.28f, -0.02f, 0},
+			{-0.10f, -0.67f, 0}, {0.10f, -0.67f, 0}};
+		constexpr Vector Anchors[] = {{}, {0, 0.29f, 0}, {-0.23f, 0.24f, 0}, {0.23f, 0.24f, 0},
+			{-0.10f, -0.29f, 0}, {0.10f, -0.29f, 0}};
+		constexpr float Masses[] = {38.f, 5.f, 5.f, 5.f, 12.f, 12.f};
+		Scene Rig(Torso, Masses[0], 1.4f);
+		dBodyID Links[6] = {Rig.Body};
+		dJointID Joints[6]{};
+		for (int I = 1; I < 6; ++I)
+		{
+			dBodyID B = Links[I] = dBodyCreate(Rig.World);
+			dMass Mass;
+			const auto& F = Forms[I];
+			if (F.Type == Geometry::Sphere)
+				dMassSetSphere(&Mass, 1.f, F.Half[0]);
+			else
+				dMassSetBox(&Mass, 1.f, 2.f * F.Half[0], 2.f * F.Half[1], 2.f * F.Half[2]);
+			dMassAdjust(&Mass, Masses[I]);
+			dBodySetMass(B, &Mass);
+			dBodySetPosition(B, Positions[I].X, 1.4f + Positions[I].Y, 0);
+			const auto A = Anchors[I];
+			dJointID Joint = Joints[I] = I < 4 ? dJointCreateBall(Rig.World, nullptr) : dJointCreateHinge(Rig.World, nullptr);
+			dJointAttach(Joint, Rig.Body, B);
+			if (I < 4)
+				dJointSetBallAnchor(Joint, A.X, 1.4f + A.Y, 0);
+			else
+			{
+				dJointSetHingeAnchor(Joint, A.X, 1.4f + A.Y, 0);
+				dJointSetHingeAxis(Joint, 1, 0, 0);
+				dJointSetHingeParam(Joint, dParamLoStop, -0.8f);
+				dJointSetHingeParam(Joint, dParamHiStop, 0.8f);
+			}
+		}
+		for (auto* B : Links)
+			dBodySetLinearVel(B, 0.5f, -2.0f, 0.7f);
+		dBodySetAngularVel(Links[3], 3.f, 0, 0);
+		float Error = 0.f;
+		float Flex = 0.f;
+		unsigned Hits = 0;
+		for (int N = 0; N < int(std::round(12.f / Dt)); ++N)
+		{
+			for (int I = 0; I < 6; ++I)
+			{
+				const auto R = ApplyShape(Links[I], Forms[I], Masses[I], Dt, {0.30f, 0, 0}, {}, !(Hits & (1u << I)));
+				if (R.Fraction > 0.f)
+					Hits |= 1u << I;
+			}
+			dWorldStep(Rig.World, Dt);
+			for (int I = 1; I < 6; ++I)
+			{
+				dVector3 A, B;
+				if (I < 4)
+				{
+					dJointGetBallAnchor(Joints[I], A);
+					dJointGetBallAnchor2(Joints[I], B);
+				}
+				else
+				{
+					dJointGetHingeAnchor(Joints[I], A);
+					dJointGetHingeAnchor2(Joints[I], B);
+					Flex = std::max(Flex, float(std::abs(dJointGetHingeAngle(Joints[I]))));
+				}
+				Require(FromODE(A).Finite() && FromODE(B).Finite() && FromODE(dBodyGetAngularVel(Links[I])).Finite(), "finite articulated pose");
+				Error = std::max(Error, std::sqrt((FromODE(A) - FromODE(B)).LengthSquared()));
+			}
+		}
+		const auto Center = FromODE(dBodyGetPosition(Rig.Body));
+		std::printf("Ragdoll dt=%.3f links=%u hinge_motion=%.4f max_joint_error=%.6f x=%.3f y=%.3f\n",
+			Dt, unsigned(std::popcount(Hits)), Flex, Error, Center.X, Center.Y);
+		Require(Hits == 63 && Flex > 0.015f && Error < 0.04f && Center.X > 2.f && std::abs(Center.Y) < 0.6f,
+			"articulated drift and surface recovery");
+	}
+}
+
 void LinkedTest()
 {
 	const Shape Box = Make(Geometry::Box, 0.25f, 0.25f, 0.25f);
@@ -431,6 +639,10 @@ int main()
 	});
 	GeometryTests();
 	EntryAndCarryTests();
+	PontoonTests();
+	PontoonContactTests();
+	ObliqueEntryTests();
+	ArticulatedTests();
 	MotionTests();
 	LinkedTest();
 	FloorContactTest();

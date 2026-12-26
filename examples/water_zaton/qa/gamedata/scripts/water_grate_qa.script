@@ -1,0 +1,57 @@
+-- Fresh disposable deep-Zaton profile only. No object is created on reload.
+local function note(fmt,...)
+    log1("[water_grate] "..string.format(fmt,...))
+end
+
+local function verify(lift_id,left_id,right_id)
+    local obj=level.object_by_id(lift_id)
+    if not obj or obj:section()~="wp_lab_lift" then return false end
+    local shell=obj:get_physics_shell()
+    if not shell or shell:get_elements_number()~=2 or shell:get_joints_number()<1 then return false end
+    local a,b=obj:bone_position("anchor"),obj:bone_position("tip")
+    local inside=0
+    for _,id in ipairs({left_id,right_id}) do
+        local f=level.object_by_id(id)
+        if f and f:section()=="wp_lab_float" and f:get_physics_shell() then
+            local p=f:position()
+            if p.x>-268.95 and p.x<-267.14 and p.z>112.6 and p.z<115.4
+                and p.y>-8.15 and p.y<-7.05 then inside=inside+1 end
+            note("float id=%d p=%.3f,%.3f,%.3f",id,p.x,p.y,p.z)
+        end
+    end
+    note("anchor=%.3f,%.3f,%.3f tip_y=%.3f inside=%d",a.x,a.y,a.z,b.y,inside)
+    return math.abs(a.x+270)<.04 and math.abs(a.y+7.515)<.04 and math.abs(a.z-114)<.04
+        and b.y>-7.8 and b.y<-7.17 and inside==2 and left_id~=right_id
+end
+
+function save(slot)
+    if type(slot)~="number" or slot~=math.floor(slot) or slot<1 or slot>99999 or
+        level.name()~="zaton" or valid_saved_game("qa_grate_"..slot) then
+        note("FAIL expected a new slot in a fresh Zaton game")
+        return
+    end
+    local name="qa_grate_"..slot
+    db.actor:set_actor_position(vector():set(-268,-6.8,110))
+    db.actor:set_actor_direction(0)
+    wait(220)
+    water_lab.grate()
+    wait(4200)
+    local session=rawget(_G,"__ix_water_lab_session")
+    local list=session and session.items
+    if not list or #list~=3 or session.job or not verify(list[1].id,list[2].id,list[3].id) then
+        note("FAIL incomplete or unstable station")
+        return
+    end
+    note("ids=%d,%d,%d",list[1].id,list[2].id,list[3].id)
+    get_console():execute("save "..name)
+    wait(1800)
+    note("%s save %s",valid_saved_game(name) and "PASS" or "FAIL",name)
+end
+
+function restore(lever,first,second)
+    if level.name()~="zaton" or not lever or not first or not second then note("FAIL load arguments") return end
+    wait(1400)
+    local ok=verify(lever,first,second)
+    wait(2200)
+    note("%s restored lever and both floats",verify(lever,first,second) and ok and "PASS" or "FAIL")
+end

@@ -101,6 +101,7 @@ class CPHActorCharacter :
 	ActorWater::Feedback SwimFeedback;
 	ActorWater::State WaterMode = ActorWater::State::Dry;
 	float ExitTime = 0.f;
+	float DryClock = 0.f;
 	Fvector ExitDirection = Fvector(0.f, 0.f, 0.f);
 	bool ApplySwimControl(float Step) override;
 	bool UpdateSwim(const ActorWater::Command& Next, ActorWater::Feedback& Result) override;

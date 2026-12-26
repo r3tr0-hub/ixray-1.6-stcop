@@ -1,0 +1,108 @@
+-- Water Lab 3.0. Equal release heights above a dry deck, a submerged
+-- sloping bed and a freely floating deck. No post-release control.
+local function note(format, ...)
+    log1("[water_fall] " .. string.format(format, ...))
+end
+
+local function pontoon()
+    for id = 0, 511 do
+        local obj = level.object_by_id(id)
+        if obj and obj:section() == "wp_lab_pontoon" and obj:get_physics_shell() then return obj end
+    end
+end
+
+local function drop(target, x, y, z, deck, height)
+    local actor = db.actor
+    local hp = actor.health
+    local start = time_global()
+    local stand_y = deck and deck:position().y
+    local initial_y = y + height
+    actor:set_actor_position(vector():set(x, initial_y, z))
+    local first, contact, last_y, last_t
+    local downward, minimum, maximum, minimum_hp = 0, initial_y, -100, hp
+    local low_deck, end_deck = stand_y, stand_y
+    local final_gap, final_state, settled = 0, -1, 0
+    local samples = 0
+    while true do
+        wait(15)
+        local elapsed = (time_global() - start) * 0.001
+        if not actor:alive() then note("FAIL target=%s reason=death",target) return end
+        local p = actor:position()
+        local state = level.water_actor_state()
+        if not first then
+            if math.abs(p.x-x)<0.20 and math.abs(p.z-z)<0.20 and p.y>initial_y-0.60 then
+                first = elapsed
+            elseif elapsed > 0.75 then
+                note("FAIL target=%s reason=release feet=%.3f,%.3f,%.3f",target,p.x,p.y,p.z)
+                return
+            end
+        end
+        if first then
+            samples=samples+1
+            local surface = y
+            if deck then
+                local q = deck:position()
+                end_deck = q.y
+                low_deck = math.min(low_deck, q.y)
+                surface = q.y+0.18
+                if math.abs(p.x-q.x)>1.18 or math.abs(p.z-q.z)>1.18 then
+                    note("FAIL target=%s reason=missed deck",target)
+                    return
+                end
+            elseif target=="ford" then
+                surface = -0.4*(p.x+11)
+            end
+            minimum_hp = math.min(minimum_hp, actor.health)
+            maximum = math.max(maximum,p.y)
+            minimum = math.min(minimum,p.y)
+            if last_t and elapsed>last_t and not contact then
+                downward = math.max(downward,(last_y-p.y)/(elapsed-last_t))
+            end
+            final_gap = p.y-surface
+            final_state = state
+            if not contact and final_gap<0.08 then contact=elapsed end
+            local correct = (target=="dry" and state==0) or (target=="ford" and state==1)
+                or (deck and state<=2 and not level.water_head_wet())
+            if contact and correct and math.abs(final_gap)<0.075 and last_y and math.abs(p.y-last_y)<0.025 then
+                settled=settled+math.min(0.06, math.max(0,elapsed-last_t))
+            else
+                settled=0
+            end
+            last_y,last_t = p.y,elapsed
+        end
+        if elapsed>=2.6 then break end
+    end
+    local max_drop = maximum-minimum
+    local sink = deck and stand_y-low_deck or 0
+    local loaded = deck and stand_y-end_deck or 0
+    local damage = hp-minimum_hp
+    note("target=%s release_y=%.4f height=%.3f drop=%.4f peak_sample=%.3f contact_t=%.3f state=%d gap=%.4f settled=%.3f hp_loss=%.6f dip=%.4f loaded=%.4f samples=%d",
+        target,initial_y,height,max_drop,downward,contact or -1,final_state,final_gap,settled,damage,sink,loaded,samples)
+    if not contact or max_drop<height-0.40 or downward<3 or settled<0.40 or
+        (deck and (sink<0.03 or loaded<0.02 or loaded>0.24)) then
+        note("FAIL target=%s reason=fall or stabilization",target)
+        return
+    end
+    return damage
+end
+
+function check()
+    if level.name()~="water_lab" or not level.water_enabled() or not db.actor or not db.actor:alive() then
+        note("FAIL requires a fresh Water Lab 3.0 session")
+        return
+    end
+    local height=2.7
+    note("BEGIN height=%.3f",height)
+    local dry=drop("dry",-14,0.4,0,nil,height)
+    if not dry then return end
+    local ford=drop("ford",-10,-0.4,0,nil,height)
+    if not ford then return end
+    local deck=pontoon()
+    if not deck then note("FAIL missing pontoon") return end
+    local q=deck:position()
+    local floating=drop("pontoon",q.x,q.y+0.18,q.z,deck,height)
+    if not floating then return end
+    local ok = ford<=dry+0.002 and floating<=dry+0.002
+    note("%s equal-height landing dry_loss=%.6f ford_loss=%.6f pontoon_loss=%.6f damage_threshold_reached=%s",
+        ok and "PASS" or "FAIL",dry,ford,floating,tostring(dry>0.002))
+end

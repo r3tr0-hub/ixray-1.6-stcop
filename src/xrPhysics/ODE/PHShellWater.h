@@ -9,13 +9,15 @@ namespace WaterDisplacement
 {
 struct ElementSample
 {
-	CPHElement* Element;
+	CPHElement* Element = nullptr;
 	Immersion State;
 	float Footprint = 0.f;
+	bool WasWet = false;
+	float ImpactCooldown = 0.f;
 };
 
 // Owned by the shell. Allocated only when the spatial sphere reaches water.
-// The lists are scratch storage. Never dereference their contents across steps.
+// Retain per-link entry state, but never dereference last step's elements.
 struct ShellState
 {
 	xr_vector<ElementSample> Bodies;

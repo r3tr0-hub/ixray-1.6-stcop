@@ -11,6 +11,12 @@ inline Vector FromODE(const dReal* Point)
 	return {Point[0], Point[1], Point[2]};
 }
 
+inline float FreeHeaveArea(dBodyID Body, float Area, float Gravity)
+{
+	// Ignore small numerical and air-resistance forces on a drifting body.
+	return dBodyGetNumJoints(Body) == 0 && std::abs(dBodyGetForce(Body)[1]) < 0.01f * Gravity * Body->mass.mass ? Area : 0.f;
+}
+
 // A displacement moment is evaluated about a nearby reference point to retain
 // precision on large levels. Only the final force application needs world space.
 inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Step)
@@ -22,7 +28,7 @@ inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Ste
 	const Vector Point = Origin + Result.Center;
 	const Vector Offset = Point - FromODE(dBodyGetPosition(Body));
 	const Vector Omega = FromODE(dBodyGetAngularVel(Body));
-	const Vector Moment = Offset.Cross({0.f, Result.Lift, 0.f}) + Result.CurrentTorque;
+	const Vector Moment = Offset.Cross({0.f, Result.Lift * Result.LiftLever, 0.f}) + Result.CurrentTorque;
 
 	// Bound the angular impulse of a very light or thin object, without
 	// suppressing righting torque on ordinary props or altering joint forces.
@@ -43,7 +49,8 @@ inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Ste
 	{
 		return false;
 	}
-	dBodyAddForceAtPos(Body, 0.f, Result.Lift, 0.f, Point.X, Point.Y, Point.Z);
+	const Vector At = Point - Offset * (1.f - Result.LiftLever);
+	dBodyAddForceAtPos(Body, 0.f, Result.Lift, 0.f, At.X, At.Y, At.Z);
 	dBodyAddForce(Body, Result.Drag.X, Result.Drag.Y, Result.Drag.Z);
 	dBodyAddTorque(Body, Torque.X, Torque.Y, Torque.Z);
 	return true;

@@ -171,7 +171,7 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 			return;
 		Fvector Center;
 		Body->GetGlobalPositionDynamic(&Center);
-		if (!_valid(Center) || Center.distance_to_sqr(Device.vCameraPosition) > 2.5f * 2.5f)
+		if (!_valid(Center) || Center.distance_to_sqr(Device.vCameraPosition) > 2.5f * 2.5f || !BeginWaterCarry(*Body))
 			return;
 		m_taget_element = Body;
 		m_water_carry = true;

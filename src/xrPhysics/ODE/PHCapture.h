@@ -11,6 +11,7 @@ class CPHContact;
 #include "PHIsland.h"
 #include "../../3rd-party/ode/include/ode/common.h"
 #include "IPHCapture.h"
+#include "../PHCaptureWater.h"
 class	IPhysicsShellHolder;
 class	CPHCharacter;
 class	CPhysicsElement;
@@ -39,6 +40,7 @@ void				SetFreeChain	(bool val) override;
 void				SetTargetRotation(const Fmatrix& camera_rotation) override;
 void				RotateTarget	(const Fmatrix& delta) override;
 void				SetTargetAngularVelocity(const Fvector& velocity) override;
+bool                WaterCarryAction(EWaterCarryAction action);
 
 virtual	void				Release		() override;
 virtual	void				RemoveConnection(IPhysicsShellHolder* O) override;
@@ -102,6 +104,11 @@ private:
 			void CreateBody();
 			bool Invalid();
 			void ApplyAnchorRotation(CPHElement* elem, dReal step);
+			bool BeginWaterCarry(CPHElement& element);
+			void UpdateWaterCarry(CPHElement& element, dReal step);
+			bool SupportsActor(CPHElement& element) const;
+			float m_waterBlockedTime = 0.f;
+			bool m_waterThrowPending = false;
 			void DisableShellCollisions();
 			void RestoreShellCollisions();
 			void EnableShellSelfCollision();

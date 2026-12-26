@@ -26,6 +26,11 @@ protected:
 	CElevatorState m_elevator_state;
 	virtual bool ApplySwimControl(float) { return false; }
 	bool SwimStep = false;
+	// Contact-local landing adjustment and support velocity. Never retain
+	// an ODE body across substeps: a destructible raft may disappear.
+	float LandingFactor = 1.f;
+	bool OnDeck = false;
+	Fvector DeckMotion{0.f, 0.f, 0.f};
 
 public:
 	////////////////////////////damage////////////////////////////////////////

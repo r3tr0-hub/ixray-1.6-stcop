@@ -76,6 +76,62 @@ int main()
 		Debt = 0.5f;
 		Expect(RecoverDrowning(Debt, 0.f, 1.f, Classic.DrownRecovery) == 0.f && Debt == 0.f, "no banked healing");
 
+		float DryClock = 0.f;
+		Air = 1.f;
+		Damage = 0.f;
+		for (int I = 0; I < 24 * Hz; ++I)
+			Damage += Classic.Drowning * BreatheReserve(Air, DryClock, true, Step, 22.f, Classic);
+		Expect(Air == 0.f && std::abs(Damage - 0.20f) < 0.0004f, "reserve and lungs");
+		for (int I = 0; I < Hz / 5; ++I)
+			BreatheReserve(Air, DryClock, false, Step, 22.f, Classic);
+		Expect(std::abs(Air * 22.f - 7.f) < 0.0001f, "brief breath restores lungs only");
+		for (int I = 0; I < 6 * Hz; ++I)
+			BreatheReserve(Air, DryClock, true, Step, 22.f, Classic);
+		Expect(std::abs(Air * 22.f - 1.f) < 0.001f, "repeat dive");
+		for (int I = 0; I < 9 * Hz; ++I)
+			BreatheReserve(Air, DryClock, false, Step, 22.f, Classic);
+		Expect(Air == 1.f, "full reserve recovery");
+		DryClock = 0.f;
+		Air = 0.55f;
+		BreatheReserve(Air, DryClock, false, 0.45f, 22.f, Classic);
+		Expect(Air == 0.55f, "no early reserve recovery");
+		BreatheReserve(Air, DryClock, false, 0.15f, 22.f, Classic);
+		Expect(std::abs(Air - (0.55f + 0.1f * 15.f / 176.f)) < 0.0001f, "partial step after delay");
+		Parameters Legacy = Classic;
+		Legacy.Inertial = false;
+		Air = 0.f;
+		BreatheReserve(Air, DryClock, false, 0.2f, 22.f, Legacy);
+		Expect(std::abs(Air - 0.025f) < 0.0001f, "legacy air without reserve");
+
+		ActorWater::Velocity GlideTest{};
+		float Ramp = 0.f;
+		for (int I = 0; I < Hz && GlideTest.X < 0.9f * Classic.Speed; ++I)
+		{
+			GlideTest = Stroke(GlideTest, {1, 0, 0}, 0.5f, 3.f, Step, Classic);
+			Ramp += Step;
+		}
+		Expect(Ramp >= 0.08f && Ramp <= 0.16f, "time to ninety percent");
+		GlideTest = {Classic.Speed, 0.f, 0.f};
+		const int CoastSteps = int(0.30f * Hz + 0.5f);
+		for (int I = 0; I < CoastSteps; ++I)
+			GlideTest = Stroke(GlideTest, {}, 0.5f, 3.f, Step, Classic);
+		const float Coast = GlideTest.X / Classic.Speed;
+		Expect(std::abs(Coast - std::exp(-4.12f * Step * CoastSteps)) < 0.00001f, "momentum on release");
+		GlideTest = {Classic.Speed, 0.f, 0.f};
+		for (int I = 0; I < CoastSteps; ++I)
+			GlideTest = Stroke(GlideTest, {0, 0, 1}, 0.5f, 3.f, Step, Classic);
+		Expect(GlideTest.X > 0.9f && GlideTest.Z > 3.f, "turn preserves lateral momentum");
+		GlideTest = {Classic.Speed, 0.f, 0.f};
+		float Reverse = 0.f;
+		for (int I = 0; I < Hz && GlideTest.X > -0.9f * Classic.Speed; ++I)
+		{
+			GlideTest = Stroke(GlideTest, {-1, 0, 0}, 0.5f, 3.f, Step, Classic);
+			Reverse += Step;
+		}
+		Expect(Reverse > 0.15f && Reverse < 0.28f, "controlled reversal");
+		std::printf("%d Hz: ramp90 %.3f, coast %.3fs %.4f, reverse90 %.3f, short breath 7s\n",
+			Hz, Ramp, Step * CoastSteps, Coast, Reverse);
+
 		ActorWater::Velocity Motion{};
 		for (int I = 0; I < Hz; ++I)
 			Motion = Stroke(Motion, {1, 0, 0}, 0.5f, 3.f, Step, Classic);
@@ -86,7 +142,11 @@ int main()
 		for (int I = 0; I < Hz; ++I)
 			Motion = Stroke(Motion, {-1, 0, 0}, 0.5f, 3.f, Step, Classic);
 		Expect(std::abs(Motion.X + 3.8f) < 0.002f, "reverse stroke");
+		ActorWater::Velocity Old = Motion;
 		for (int I = 0; I < Hz; ++I)
+			Old = Stroke(Old, {}, 0.5f, 3.f, Step, Legacy);
+		Expect(std::abs(Old.X) < 0.001f && std::abs(Old.Y + Legacy.IdleSink) < 0.001f, "legacy idle drift");
+		for (int I = 0; I < 3 * Hz; ++I)
 			Motion = Stroke(Motion, {}, 0.5f, 3.f, Step, Classic);
 		Expect(std::abs(Motion.X) < 0.001f && std::abs(Motion.Y + Classic.IdleSink) < 0.001f, "idle drift");
 		const float Sink = Motion.Y;

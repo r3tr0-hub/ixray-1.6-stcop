@@ -29,6 +29,14 @@ drown_recovery   = 0
 air_hud          = true
 
 [classic]
+; Version 3.0. Disable to select the original 2.0 controller and one air tank.
+inertial_movement = true
+; Thrust in m/s^2 at full stroke. Additional momentum loss per second.
+stroke_power     = 38
+coast_loss       = 1.12
+; Included in breath_seconds, not added to it. Scales with breathing gear.
+lung_seconds     = 7
+refill_delay     = 0.5
 ; All speeds are relative to the current. Idle sink only applies without input.
 speed            = 3.8
 vertical_speed   = 3.8

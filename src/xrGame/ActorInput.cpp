@@ -57,6 +57,10 @@
 #include "../xrEngine/IGame_Persistent.h"
 #include "map_manager.h"
 #include "../xrPhysics/WaterPhysics.h"
+#include "../xrPhysics/PHCaptureWater.h"
+#include "../xrPhysics/IPHWorld.h"
+#include "../xrPhysics/PhysicsShell.h"
+#include "PHMovementControl.h"
 #include "map_location.h"
 #include "game_news.h"
 
@@ -138,6 +142,24 @@ void CActor::IR_OnKeyboardPress(int dik)
 		if (HudAnimator()->InputKeyPress(bind))
 		{
 			return;
+		}
+	}
+
+	// Consume a carry command before the weapon event and inventory dispatch.
+	// In particular dropping a prop must not use a switch or pick up an item
+	// behind it with the same press. Normal inventory/drag captures fall through.
+	if (!m_holder && g_Alive() && IsGameTypeSingle() && character_physics_support() &&
+		(bind == kWPN_FIRE || bind == kWPN_RELOAD || bind == kWPN_ZOOM || bind == kUSE))
+	{
+		auto* movement = character_physics_support()->movement();
+		auto* carry = movement ? movement->PHCapture() : nullptr;
+		if (carry)
+		{
+			const auto action = bind == kWPN_FIRE ? EWaterCarryAction::Throw :
+				bind == kWPN_RELOAD ? EWaterCarryAction::Turn :
+				bind == kWPN_ZOOM ? EWaterCarryAction::Tilt : EWaterCarryAction::Release;
+			if (phcapture_water_action(carry, action))
+				return;
 		}
 	}
 
@@ -1794,6 +1816,90 @@ bool CActor::use_Holder(CHolderCustom* holder)
 	return b;
 }
 
+// Run only on a carry request in the gameplay input phase, never from an ODE
+// callback. The carrier's own support is rechecked separately each fixed step.
+static bool WaterCarryHasPassenger(CActor& actor, CPhysicsShellHolder& prop)
+{
+	auto* world = physics_world();
+	if (!world || world->Processing() || !g_SpatialSpace)
+		return true;
+	auto* shell = prop.PPhysicsShell();
+	if (!shell || !shell->isActive() || shell->get_ElementsNumber() != 1)
+		return true;
+	auto* body = shell->get_ElementByStoreOrder(0);
+	if (!body || !body->isActive() || !body->numberOfGeoms())
+		return true;
+
+	const Fvector origin = body->mass_Center();
+	const Fvector X{1.f,0.f,0.f}, Y{0.f,1.f,0.f}, Z{0.f,0.f,1.f};
+	Fvector lo, hi;
+	body->get_Extensions(X, origin.x, lo.x, hi.x);
+	body->get_Extensions(Y, origin.y, lo.y, hi.y);
+	body->get_Extensions(Z, origin.z, lo.z, hi.z);
+	if (!_valid(lo) || !_valid(hi) || hi.x < lo.x || hi.y < lo.y || hi.z < lo.z)
+		return true;
+	Fvector center, half;
+	center.add(lo, hi).mul(0.5f).add(origin);
+	half.sub(hi, lo).mul(0.5f).add(Fvector().set(0.65f,0.35f,0.65f));
+	xr_vector<ISpatialShared> nearby;
+	g_SpatialSpace->q_box(nearby, 0, ESPATIAL_TYPE::COLLIDEABLE | ESPATIAL_TYPE::AI_ALIVE, center, half);
+	Fmatrix pose;
+	pose.identity();
+	body->GetGlobalTransformDynamic(&pose);
+	for (const auto& spatial : nearby)
+	{
+		auto* obj = spatial->dcast_CObject();
+		if (!obj || obj == &actor || obj == &prop || obj->getDestroy() || obj->H_Parent())
+			continue;
+		auto* game = obj->cast_game_object();
+		auto* living = game ? game->cast_entity_alive() : nullptr;
+		if (!living || !living->g_Alive())
+			continue;
+
+		// Online AI can be temporarily represented by its game position
+		// without an instantiated ODE character. Its origin is at the feet.
+		Fvector feet = living->Position();
+		float radius = 0.22f;
+		auto* support = living->character_physics_support();
+		auto* movement = support ? support->movement() : nullptr;
+		if (movement && movement->CharacterExist())
+		{
+			movement->GetCharacterPosition(feet);
+			radius = movement->FootRadius();
+		}
+		if (!_valid(feet) || !std::isfinite(radius))
+			continue;
+		radius = std::clamp(radius, 0.06f, 0.65f);
+		const float height = origin.y + hi.y - feet.y;
+		if (height < -0.08f || feet.y < origin.y + lo.y - 0.08f)
+			continue;
+
+		// Project the foot disc onto world and body axes. The local axes
+		// reject empty corners of a rotated plank's world bounding box.
+		bool overlap = true, onTop = height <= 0.12f;
+		for (const Fvector& axis : {X, Z, pose.i, pose.j, pose.k})
+		{
+			float low, high;
+			body->get_Extensions(axis, feet.dotproduct(axis), low, high);
+			const float spread = radius * std::sqrt(axis.x * axis.x + axis.z * axis.z) + 0.08f * std::abs(axis.y);
+			if (low > spread || high < -spread)
+			{
+				overlap = false;
+				break;
+			}
+			// A sloping deck can have its highest corner above the feet.
+			if ((axis.y > 0.5f && high <= spread) || (axis.y < -0.5f && -low <= spread))
+				onTop = true;
+		}
+		if (overlap && onTop)
+		{
+			Msg("* Water: refused to lift occupied prop #%u (passenger #%u)", u32(prop.ID()), u32(living->ID()));
+			return true;
+		}
+	}
+	return false;
+}
+
 void CActor::ActorUse()
 {
 	if (IsActorBurning() /* && !IsActorControlled()*/ && HudAnimator() != nullptr && HudAnimator()->BurnAnimator() != nullptr)
@@ -1900,7 +2006,7 @@ void CActor::ActorUse()
 		{
 			// A second use has already requested release above. Do not start
 			// another capture until the contact callback has detached.
-			if (!character_physics_support()->movement()->PHCapture())
+			if (!character_physics_support()->movement()->PHCapture() && !WaterCarryHasPassenger(*this, *object))
 				character_physics_support()->movement()->PHCaptureObject(object, static_cast<u16>(BI_NONE));
 			return;
 		}

@@ -727,7 +727,7 @@ private:
 	void LoadSwimSettings();
 	void ResetSwimControl();
 	bool PrepareSwimControl(u32 Wish, float Dt, Fvector& Control);
-	float SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& Input, float Radius);
+	float SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& Input, float Radius, Fvector& DeckVelocity);
 
 public:
 	void					g_cl_CheckControls		(u32 mstate_wf, Fvector &vControlAccel, float &Jump, float dt);

@@ -94,11 +94,22 @@ def main():
     parser.add_argument("--restore", type=Path)
     parser.add_argument("--drown", type=Path)
     parser.add_argument("--recover-damage", type=Path)
+    parser.add_argument("--raft", type=Path)
+    parser.add_argument("--lungs", type=float, help="check the first breath after drowning in --recover-damage")
     parser.add_argument("--breath", type=float, default=22., help="Effective breath seconds (16 for first version)")
     args = parser.parse_args()
     require(1 <= args.breath <= 1800, "invalid breath capacity")
-    require(args.save or args.drown or args.recover_damage, "supply --save, --drown or --recover-damage")
+    if args.lungs is not None:
+        require(args.recover_damage and 0 <= args.lungs <= args.breath, "--lungs requires --recover-damage")
+    require(args.save or args.drown or args.recover_damage or args.raft, "select a water actor scenario")
     require(not args.restore or args.save, "--restore requires its matching --save log")
+    if args.raft:
+        source, run = read_run(args.raft, "raft")
+        ride = fields(run, "ride")
+        require("[water_deck]" in source and "mode=raft state=3" in source, "missing swim or deck impulse")
+        require(float(ride["seconds"]) >= 2.0 and float(ride["deck"]) > 0.08
+                and float(ride["player"]) > 0.06 and 0 <= float(ride["slip"]) < 0.42, "insufficient ride")
+        print(f"PASS ride seconds={ride['seconds']} deck={ride['deck']} player={ride['player']} slip={ride['slip']}")
     if args.save:
         _, run = read_run(args.save, "save")
         saved = fields(run, "saved")
@@ -123,6 +134,12 @@ def main():
         require(float(damage["lost_hp"]) >= 0.035 and float(damage["seconds"]) >= 0.45,
                 "insufficient measured drowning damage")
         if mode == "recover_damage":
+            if args.lungs is not None:
+                sample = fields(run, "short_breath")
+                seconds = float(sample["seconds"])
+                reserve = float(sample["air"]) * args.breath
+                require(0.20 <= seconds < 0.48 and abs(reserve - args.lungs) <= 0.10, "bad lung refill")
+                print(f"PASS brief breath dry={seconds:.3f}s capacity={reserve:.3f}s")
             recovery = fields(run, "repaid")
             require(float(recovery["amount"]) >= 0.04 and 0.3 < float(recovery["seconds"]) < 4.1
                     and float(recovery["air"]) >= 0.05, "missing or instantaneous health recovery")

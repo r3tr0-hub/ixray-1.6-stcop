@@ -104,6 +104,10 @@ local function tick(run)
 		actor:set_movement_state(wishful, jump, true)
 		if not level.water_head_wet() then
 			run.breathing = run.breathing or t
+            if t - run.breathing >= 0.20 and not run.short_sample then
+                run.short_sample = true
+                note("short_breath seconds=%.3f air=%.6f", t - run.breathing, air)
+            end
 			run.low_hp = math.min(run.low_hp, hp)
 			if hp - run.low_hp >= 0.04 and air > 0.05 then
 				note("repaid amount=%.6f seconds=%.3f air=%.6f", hp - run.low_hp, t - run.breathing, air)
@@ -233,4 +237,94 @@ end
 
 function recover_damage(x, y, z)
 	start({mode="recover_damage", x=x or -268, y=y or -6.8, z=z or 110})
+end
+
+-- Disposable single-player run. Only initial placement changes the actor's
+-- transform. No velocity or pose correction is made to either body afterwards.
+function raft()
+    local key = bind_to_dik(key_bindings.kFWD, 0)
+    if active or level.name() ~= "zaton" or not level.water_enabled() or
+        not system_ini():section_exist("wp_lab_pontoon") or not key or key < 0 then
+        note("FAIL mode=raft reason=check test installation and forward binding")
+        return
+    end
+    local run = {mode="raft", start=time_global(), next_log=0}
+    active = run
+    note("BEGIN mode=raft")
+    local function stop(ok, reason)
+        if run.down then level.release_action(key) end
+        finish(run, ok, reason)
+        return true
+    end
+    RegisterScriptCallback("actor_on_update", function()
+        if run.done or not db.actor or not db.actor:alive() then return end
+        local actor = db.actor
+        if not run.placed then
+            actor:set_actor_position(vector():set(-268,-6.8,110))
+            actor:set_actor_direction(0)
+            run.placed = true
+        elseif not run.id and level.water_actor_state() == 3 then
+            local p = actor:position()
+            local ent = alife():create("wp_lab_pontoon", vector():set(p.x, -6.94, p.z+3.45),
+                actor:level_vertex_id(), actor:game_vertex_id())
+            if not ent then stop(false, "pontoon spawn") return end
+            run.id = ent.id
+        end
+    end)
+    level.add_call(function()
+        if run.done then return true end
+        local actor = db.actor
+        local t = (time_global()-run.start)*0.001
+        if not actor or not actor:alive() or t > 14 then return stop(false, "timeout or death") end
+        if not run.placed then return false end
+        local state = level.water_actor_state()
+        if not run.approach then
+            actor:set_movement_state(wishful, jump, state == 3 or state == 4)
+        end
+        local obj = run.id and level.object_by_id(run.id)
+        local shell = obj and obj:get_physics_shell()
+        if not shell then return false end
+        local p,q = actor:position(),obj:position()
+        local dx,dy,dz = p.x-q.x,p.y-q.y,p.z-q.z
+        if not run.online then
+            if shell:get_elements_number() < 1 then return false end
+            run.online = t
+            local e = shell:get_element_by_order(0)
+            e:apply_force(0,-e:get_mass()*5,0)
+        end
+        if t >= run.next_log then
+            note("t=%.3f mode=raft state=%d feet=%.4f,%.4f,%.4f deck=%.4f,%.4f,%.4f gap=%.4f",
+                t,state,p.x,p.y,p.z,q.x,q.y,q.z,dy)
+            run.next_log=t+0.25
+        end
+        if not run.approach and t-run.online>2.6 and state==3 and math.abs(q.y+7.2)<0.20 then
+            run.approach,run.down=t,true
+            actor:set_movement_state(wishful, jump, false)
+            level.press_action(key)
+        end
+        if run.down then
+            if dz < -0.55 then
+                level.hold_action(key)
+            else
+                run.down=false
+                level.release_action(key)
+            end
+        end
+        local on = run.approach and not run.down and state<=2 and not level.water_head_wet() and
+            math.abs(dx)<1.17 and math.abs(dz)<1.17 and math.abs(dy-0.18)<0.12
+        if on then
+            if not run.boarded then
+                run.boarded,run.px,run.pz,run.qx,run.qz=t,p.x,p.z,q.x,q.z
+            elseif t-run.boarded>=2 then
+                local deck = math.sqrt((q.x-run.qx)^2+(q.z-run.qz)^2)
+                local player = math.sqrt((p.x-run.px)^2+(p.z-run.pz)^2)
+                local slip = math.sqrt((p.x-run.px-q.x+run.qx)^2+(p.z-run.pz-q.z+run.qz)^2)
+                note("ride seconds=%.3f deck=%.4f player=%.4f slip=%.4f",t-run.boarded,deck,player,slip)
+                return stop(deck>0.08 and player>0.06 and slip<0.42, "swim, climb and autonomous deck motion")
+            end
+        else
+            run.boarded=nil
+        end
+        return false
+    end, function() end)
 end

@@ -39,6 +39,12 @@ def verify_spawn(data, extra):
         section, name, payload = packet[2:].split(b"\0", 2)
         objects[section] += 1
         x,y,z = struct.unpack_from("<fff",payload,2)
+        if section in (b"wp_lab_lift",b"wp_lab_float",b"wp_lab_pontoon",b"wp_lab_pair"):
+            model = b"water_lab\\" + section[7:] + b"\0"
+            require(model in packet, f"Bad fixture {name!r}")
+            require(-11<x<8 and -4<z<12 and -4<y<1, f"Fixture outside pool {name!r}")
+            if section==b"wp_lab_lift":
+                require(b"anchor\0" in packet, "Pivot not fixed")
         if section == b"water_lab_actor":
             require(math.dist((x,y,z),(-14,.46,-7)) < 1e-4, "Actor off the dry deck")
         if section in (b"physic_object", b"wp_demo_raft", b"wp_demo_load", b"wp_demo_case"):
@@ -47,9 +53,10 @@ def verify_spawn(data, extra):
             require(any(prop.replace("/", "\\").encode()+b"\0" in packet for prop in PROPS),
                     f"Missing visual for {name!r}")
     require(objects == {b"climable_object":1,b"graph_point":1,b"water_lab_actor":1,b"physic_object":5+extra,
-                        b"wp_demo_raft":1,b"wp_demo_load":1,b"wp_demo_case":1},
+                        b"wp_demo_raft":1,b"wp_demo_load":1,b"wp_demo_case":1,
+                        b"wp_lab_lift":1,b"wp_lab_float":4,b"wp_lab_pontoon":1,b"wp_lab_pair":1},
             f"Unexpected spawn counts {objects}")
-    print(f"Spawn: lab actor, graph point, ladder and {8+extra} physical objects")
+    print(f"Spawn: lab actor, graph point, ladder and {15+extra} physical objects")
 
 
 def verify_water(path):

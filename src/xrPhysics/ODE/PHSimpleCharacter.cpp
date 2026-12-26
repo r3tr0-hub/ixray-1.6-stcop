@@ -492,12 +492,14 @@ void CPHSimpleCharacter::PhDataUpdate(dReal /**step/**/)
 
 	if (!dBodyIsEnabled(m_body)) 
 	{
+		OnDeck = false;
 		if (!ph_world->IsFreezed())b_lose_control = false;
 		return;
 	}
 
-	if (is_contact && !is_control && !b_lose_ground && !m_external_push)
+	if (is_contact && !is_control && !b_lose_ground && !m_external_push && !OnDeck)
 		Disabling();
+	OnDeck = false;
 
 	if (ph_world->m_steps_num > m_ext_impuls_stop_step)
 	{
@@ -712,6 +714,7 @@ void CPHSimpleCharacter::PhTune(dReal step)
 		dCROSS(sidedir, =, m_control_force, y);
 		accurate_normalize(sidedir);
 		dReal vProj = dDOT(sidedir, chVel);
+		if (OnDeck) vProj -= sidedir[0] * DeckMotion.x + sidedir[2] * DeckMotion.z;
 
 		dBodyAddForce(m_body, m_control_force[0], m_control_force[1], m_control_force[2]);
 		if (!b_lose_control || b_clamb_jump)
@@ -1995,6 +1998,7 @@ void CPHSimpleCharacter::UpdateStaticDamage(dContact* c,SGameMtl* tri_material,b
 
 					mag = (vel_prg)*tri_material->fBounceDamageFactor;
 				}
+				mag *= LandingFactor;
 				if(mag>m_collision_damage_info.m_contact_velocity)
 				{
   					m_collision_damage_info.m_contact_velocity	=	mag;
@@ -2064,6 +2068,7 @@ void CPHSimpleCharacter::UpdateDynamicDamage(dContact* c,u16 obj_material_idx,dB
 		Msg("-----------------------------------------------------------------------------------------");
 	}
 #endif
+	c_vel *= LandingFactor;
 	if(c_vel>m_collision_damage_info.m_contact_velocity) 
 	{
 		IPhysicsShellHolder* obj=bo1 ? retrieveRefObject(c->geom.g2) : retrieveRefObject(c->geom.g1);

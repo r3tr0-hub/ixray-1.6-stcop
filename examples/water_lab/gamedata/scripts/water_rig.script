@@ -1,0 +1,110 @@
+-- Water Lab 3.0. All rig parts and loose floats are spawned by the level.
+-- These helpers inspect the running simulation. check() only moves the player.
+local function note(fmt,...)
+    log1("[water_rig] "..string.format(fmt,...))
+end
+
+local function find_parts()
+    local rig = {floats={}}
+    if level.name() ~= "water_lab" then return rig end
+    for id=0,511 do
+        local obj = level.object_by_id(id)
+        if obj then
+            local sec = obj:section()
+            if sec=="wp_lab_float" then
+                table.insert(rig.floats,id)
+            elseif sec=="wp_lab_lift" or sec=="wp_lab_pontoon" or sec=="wp_lab_pair" then
+                rig[sec]=id
+            end
+        end
+    end
+    return rig
+end
+
+local function examine(rig)
+    if not rig.wp_lab_lift or not rig.wp_lab_pontoon or not rig.wp_lab_pair or #rig.floats~=4 then
+        note("missing fixture lift=%s pontoon=%s pair=%s floats=%d",tostring(rig.wp_lab_lift),
+            tostring(rig.wp_lab_pontoon),tostring(rig.wp_lab_pair),#rig.floats)
+        return
+    end
+    local lift=level.object_by_id(rig.wp_lab_lift)
+    local pair=level.object_by_id(rig.wp_lab_pair)
+    local deck=level.object_by_id(rig.wp_lab_pontoon)
+    if not lift or not pair or not deck then return end
+    local l=lift:get_physics_shell()
+    local b=pair:get_physics_shell()
+    local d=deck:get_physics_shell()
+    if not l or not b or not d then return end
+    local hinge=lift:bone_position("anchor")
+    local tip=lift:bone_position("tip")
+    local p=deck:position()
+    local q=pair:position()
+    local n,positions=0,""
+    for _,id in ipairs(rig.floats) do
+        local obj=level.object_by_id(id)
+        if not obj then return end
+        local a=obj:position()
+        if a.x>3.32 and a.x<5.29 and a.z>7.93 and a.z<10.83 and a.y>-1.6 then n=n+1 end
+        positions=positions..string.format(" (%.2f %.2f %.2f)",a.x,a.y,a.z)
+    end
+    note("elements=%d/%d/%d anchor=(%.3f %.3f %.3f) tip_y=%.3f deck_y=%.3f pair_y=%.3f inside=%d floats=%s",
+        l:get_elements_number(),d:get_elements_number(),b:get_elements_number(),hinge.x,hinge.y,hinge.z,tip.y,p.y,q.y,n,positions)
+    if l:get_elements_number()~=2 or b:get_elements_number()~=2 or d:get_elements_number()~=1 or
+        math.abs(hinge.y+.315)>.04 or math.abs(hinge.x-2.38)>.04 or math.abs(hinge.z-9.38)>.04 then return end
+    return tip.y,n,p.y,q.y
+end
+
+function report()
+    examine(find_parts())
+end
+
+function check()
+    if level.name()~="water_lab" then note("FAIL map") return end
+    local rig=find_parts()
+    db.actor:set_actor_position(vector():set(4.2,0.3,6.6))
+    db.actor:set_actor_direction(0)
+    local y,n,p,q
+    for i=1,10 do
+        wait(500)
+        y,n,p,q=examine(rig)
+    end
+    local ok=y and n>=2 and y>-.63 and math.abs(p)<.24 and math.abs(q)<.4
+    note("%s joint, separate floats, pontoon and linked bodies",ok and "PASS" or "FAIL")
+end
+
+-- Diagnostic load only. The hinge, the deck and the recovery receive no scripted impulses.
+function cycle()
+    if level.name()~="water_lab" then note("FAIL map") return end
+    local rig=find_parts()
+    db.actor:set_actor_position(vector():set(4.2,0.3,6.6))
+    db.actor:set_actor_direction(0)
+    wait(1450)
+    local top,count=examine(rig)
+    if not top or count~=2 then note("FAIL starting positions") return end
+    local load={}
+    for _,id in ipairs(rig.floats) do
+        local p=level.object_by_id(id):position()
+        if p.z>7.93 and p.z<10.83 and p.x>3.32 and p.x<5.29 then
+            table.insert(load,{id=id,x=p.x,z=p.z})
+        end
+    end
+    if #load~=2 then note("FAIL load count") return end
+    local start=time_global()
+    while time_global()-start < 2100 do
+        for _,part in ipairs(load) do
+            local obj=level.object_by_id(part.id)
+            local shell=obj and obj:get_physics_shell()
+            if not shell then note("FAIL missing float") return end
+            local p,vel=obj:position(),vector():set(0,0,0)
+            shell:get_linear_vel(vel)
+            local down=math.max(-3300,math.min(0,-1950-(p.y+1.65)*1650-280*vel.y))
+            shell:apply_force((part.x-p.x)*480-120*vel.x,down,(part.z-p.z)*480-120*vel.z)
+        end
+        wait(10)
+    end
+    local low=examine(rig)
+    wait(3350)
+    local final,n=examine(rig)
+    local ok=low and final and top>-.6 and low<top-.4 and final>low+.4 and final>-.6 and n>=2
+    note("%s cycle initial=%.3f loaded=%.3f released=%.3f",ok and "PASS" or "FAIL",top,low or -99,final or -99)
+end

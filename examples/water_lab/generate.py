@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import struct
 from collections import defaultdict
+from fixtures import build_props
 
 GUID = (497024752931518512, 1570365217832460352)
 GUID_SECTION = f"[guid]\nguid_g0 = {GUID[0]}\nguid_g1 = {GUID[1]}\n"
@@ -285,7 +286,13 @@ def water_part(volumes, stress):
              (4,4.5,1,-1.7,0,75), (5,4,1,.6,0,110), (5,5,1,.6,0,46.5),
              # Stock board laid flat, a removable load and a sealed case.
              # Avoid the current, path from shore, gallery and second basin.
-             (6,-6.18,.03,9.17,math.pi/2,10), (7,-7,.16,8,0,15), (8,-8.7,.32,8,0,15)]
+             (6,-6.18,.03,9.17,math.pi/2,10), (7,-7,.16,8,0,15), (8,-8.7,.32,8,0,15),
+             # The pontoon and two articulated sections are outside the shore test lane.
+             (9,-4.75,.15,4.35,0,185), (12,-4.6,.12,-2.62,0,64),
+             # Anchored joint, two independent submerged floats, two spares.
+             (10,2.38,-.315,9.38,0,306),
+             (11,4.31,-2.19,8.78,0,20), (11,4.31,-2.19,9.96,0,20),
+             (11,3.54,.18,7.36,0,20), (11,4.64,.18,7.36,0,20)]
     for i in range(stress):
         props.append((2,-4.5+(i%6)*1.2, .8+(i//60)*1.4,-2+(i//6%10)*1.3,0,250))
     seeds = pack("II",1,len(props)) + b"".join(pack("I5f",*p) for p in props)
@@ -467,6 +474,7 @@ def main():
     if args.retail:
         check_retail(args.retail)
     shutil.copytree(Path(__file__).parent/"gamedata",args.output/"gamedata")
+    build_props(args.output/"gamedata"/"meshes"/"water_lab")
     minimap(args.output/"gamedata"/"textures"/"map"/"map_water_lab.dds")
     refs = args.output/"rawdata"/"objects"/"water_lab"
     scene = args.output/"rawdata"/"levels"/"water_lab"
@@ -486,12 +494,12 @@ def main():
     part.write_bytes(water_part(volumes,args.stress))
     sections = dict(chunks(dict(chunks(part.read_bytes()))[0x8014]))
     assert len(list(chunks(sections[3]))) == len(volumes)
-    assert len(sections[0x5742]) == 8+24*(10+args.stress)
+    assert len(sections[0x5742]) == 8+24*(17+args.stress)
     assert volumes[-1][0] == LIFT_ID and volumes[-1][3] == 1.3
     records = "".join(" ".join(f"{n:.8g}" for n in row)
                       + (" lift %g %g" % LIFT if row[0] == LIFT_ID else "") + "\n" for row in volumes)
     write_text(runtime/"level.water","IXWATER 1\n"+records)
-    print(len(volumes),"volumes,",8+args.stress,"physical objects")
+    print(len(volumes),"volumes,",15+args.stress,"physical objects")
 
 
 if __name__ == "__main__":

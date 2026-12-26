@@ -259,6 +259,7 @@ struct Immersion
 {
 	float Volume{};
 	float Wet{};
+	float WaterplaneMass{}; // local slope of displaced mass, kg per metre
 	float DisplacedMass{};
 	float Drag{};
 	float AngularDrag{};
@@ -298,6 +299,10 @@ struct Immersion
 						return;
 					}
 					const float Part = Line.Volume * (0.5f * (B - A));
+					// Only rods cut by the free surface contribute stiffness.
+					// A fully submerged rod or the bottom of a pool does not.
+					if (B < End - 0.00001f)
+						WaterplaneMass += Density * Line.Volume / (2.f * Line.Arm.Y);
 					const float Mass = Part * Density;
 					const Vector Point = Line.Center + Line.Arm * ((A + B) * 0.5f);
 					Wet += Part;
@@ -335,6 +340,7 @@ struct Response
 	Vector Flow;
 	Vector CurrentTorque;
 	float Lift{};
+	float LiftLever = 1.f;
 	float AngularRate{};
 	float Fraction{};
 };
@@ -345,7 +351,8 @@ inline float Damping(float Rate, float Step)
 	return Rate / (1.f + Rate * Step);
 }
 
-inline Response Solve(const Immersion& State, const Properties& Options, float VolumeScale, float Mass, Vector Velocity, float Gravity, float Step)
+inline Response Solve(const Immersion& State, const Properties& Options, float VolumeScale, float Mass, Vector Velocity, float Gravity, float Step,
+					  float FreeArea = 0.f)
 {
 	if (!(Mass > 0.f && Gravity > 0.f && Step > 0.f && State.Volume > 0.f && State.Wet > 0.f && State.DisplacedMass > 0.f) ||
 		!ValidFloat(State.Volume) || !ValidFloat(State.Wet) || !ValidFloat(State.DisplacedMass) || !ValidFloat(VolumeScale) ||
@@ -360,10 +367,42 @@ inline Response Solve(const Immersion& State, const Properties& Options, float V
 	const Vector Relative = Out.Flow - Velocity;
 	const float Scale = VolumeScale / Mass;
 	const float Ratio = State.DisplacedMass * Scale * Options.Buoyancy * (1.f - Options.Permeability);
-	Out.Lift = Mass * Gravity * std::clamp(Ratio, 0.f, 8.f);
+	// Budget an impulse instead of clipping the lift at eight dry weights.
+	// A light float can carry a much heavier load through the contact solver.
+	// Leave room for 20:1 floats even at a 20 ms integration step.
+	const float MaxDelta = 8.f;
+	Out.Lift = Mass * std::clamp(Gravity * Ratio, 0.f, Gravity + MaxDelta / Step);
 	const float Drag = State.Drag * Scale * Options.Drag * (1.f + 0.15f * std::sqrt(Relative.LengthSquared()));
 	Out.Drag = Relative * (Mass * Damping(Drag, Step));
 	Out.AngularRate = Damping(State.AngularDrag * Scale * Options.AngularDrag, Step);
+	// Thin pontoons have a steep waterline spring. At large displacement
+	// ratios the submerged fraction alone underestimates heave/roll damping.
+	// Use a semi-implicit critical damping estimate, preserving the force
+	// at rest and leaving advection in XZ unchanged.
+	if (State.WaterplaneMass > 0.f && Ratio > 0.f && Ratio > 4.f * Out.Fraction)
+	{
+		const float W = std::sqrt(Gravity * State.WaterplaneMass * Ratio / State.DisplacedMass);
+		const float H = std::min(W * Step, 1.f);
+		const float Rate = H * (2.f - H) / Step;
+		if (Options.Drag > 0.f && State.Drag > 0.f)
+			Out.Drag.Y = Relative.Y * Mass * std::max(Rate, Damping(Drag, Step));
+		if (Options.AngularDrag > 0.f && State.AngularDrag > 0.f)
+			Out.AngularRate = std::max(Out.AngularRate, Rate);
+	}
+	// A light, unloaded pontoon can traverse its entire thickness in one
+	// step. Integrate its heave with implicit drag and the slope of the
+	// restoring force. Use the projected area even before the rods cross
+	// the waterline. Do not remove the reaction required by a supported
+	// load, a fixed joint, a hinge or a player standing on the deck.
+	if (FreeArea > 0.f && Ratio > 6.f * Out.Fraction && Drag > 0.f)
+	{
+		const float Slope = Gravity * Ratio * std::max(FreeArea / State.Wet, State.WaterplaneMass / State.DisplacedMass);
+		const float Resistance = Drag + Step * Slope;
+		const float Gain = 1.f / (1.f + Step * Resistance);
+		Out.Lift = Mass * Gravity + (Out.Lift - Mass * Gravity) * Gain;
+		Out.Drag.Y = Relative.Y * (Mass * Damping(Resistance, Step));
+		Out.LiftLever = 1.f / (1.f + Step * Step * Slope);
+	}
 	// Only the nonuniform part of the current can produce this torque.
 	// Subtract its uniform component in the same local space used by the rods.
 	Out.CurrentTorque = (State.FlowCouple - State.ResistanceMoment.Cross(Out.Flow)) *
@@ -375,8 +414,8 @@ inline Response Solve(const Immersion& State, const Properties& Options, float V
 	return Out;
 }
 
-// Model the brief extra pressure on first crossing. Drag is limited by the
-// remaining normal speed after continuous drag so neither can reverse it.
+// Integrate a short contact pulse over its own duration, independent of
+// the ODE tick. Dissipate only the velocity left after continuous drag.
 inline float Entry(Response& Result, Vector Velocity, float Area, float Density, float Mass,
 				   float Step, float DragScale, bool NewContact)
 {
@@ -387,11 +426,19 @@ inline float Entry(Response& Result, Vector Velocity, float Area, float Density,
 	const float Speed = std::sqrt(Relative.LengthSquared());
 	if (NewContact && Relative.Y < -0.5f && DragScale > 0.f)
 	{
-		const float Pressure = 0.5f * Density * Area * Normal * DragScale;
-		const float Share = std::min(0.65f, Pressure * Step / (Mass + Pressure * Step));
-		const float Remaining = std::max(0.f, Mass * Normal / Step - Result.Drag.Y);
-		if (ValidFloat(Share) && ValidFloat(Remaining))
-			Result.Drag.Y += Remaining * Share;
+		constexpr float PulseTime = 0.010f;
+		const float SweptMass = 0.5f * Density * Area * Normal * DragScale * PulseTime;
+		const float Share = std::min(0.65f, SweptMass / (Mass + SweptMass));
+		const float Tangent = Share * (0.15f + 0.35f * Normal / Speed);
+		const Vector Remaining = Relative * (Mass / Step) + Result.Drag;
+		if (ValidFloat(Share) && Remaining.Finite())
+		{
+			Result.Drag.Y -= std::min(0.f, Remaining.Y) * Share;
+			Result.Drag.X -= Remaining.X * Tangent;
+			Result.Drag.Z -= Remaining.Z * Tangent;
+			const float SpinLoss = std::min(0.55f, Share * 0.80f);
+			Result.AngularRate += std::max(0.f, 1.f / Step - Result.AngularRate) * SpinLoss;
+		}
 	}
 	// Weak grazing splashes turn into short ripples. Compress the dynamic
 	// range of A * v_normal^2 * mass before passing it on to visual effects.

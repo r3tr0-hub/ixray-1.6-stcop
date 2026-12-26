@@ -6,6 +6,7 @@
 #include "UIGameCustom.h"
 #include "../xrEngine/CameraBase.h"
 #include "../xrPhysics/IPHCharacter.h"
+#include "../xrPhysics/PhysicsShell.h"
 #include "../xrPhysics/SwimControl.h"
 #ifdef IXRAY_UNIT_TEST
 #include "../xrEngine/Autotest.h"
@@ -25,6 +26,7 @@ void CActor::LoadSwimSettings()
 	const CInifile Config(Path);
 	const bool Classic = Config.read_if_exists<bool>("actor", "classic_movement", true);
 	Swim = Classic ? ActorWater::Parameters{} : ActorWater::Parameters::SurfaceAssist();
+	Swim.Inertial = Classic && Config.read_if_exists<bool>("classic", "inertial_movement", true);
 	const auto Read = [&Config, Classic](const char* Name, float& Value, float Low, float High)
 	{
 		const float Raw = Config.read_if_exists<float>(Classic ? "classic" : "actor", Name, Value);
@@ -51,6 +53,10 @@ void CActor::LoadSwimSettings()
 	Swim.FatiguePenalty = Common("fatigue_penalty");
 	Swim.StaminaCost = Common("stamina_cost");
 	Read("breath_seconds", Swim.BreathSeconds, 1.f, 1800.f);
+	Read("lung_seconds", Swim.LungSeconds, 0.f, Swim.BreathSeconds);
+	Read("refill_delay", Swim.RefillDelay, 0.f, 10.f);
+	Read("stroke_power", Swim.StrokePower, 1.f, 120.f);
+	Read("coast_loss", Swim.CoastLoss, 0.01f, 20.f);
 	Read("recovery_seconds", Swim.RecoverySeconds, 0.1f, 300.f);
 	Read("drowning", Swim.Drowning, 0.f, 2.f);
 	Read("drown_recovery", Swim.DrownRecovery, 0.f, 1.f);
@@ -83,7 +89,7 @@ void CActor::ResetSwimControl()
 	LedgeCooldown = 0.f;
 }
 
-float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& Input, float Radius)
+float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& Input, float Radius, Fvector& DeckVelocity)
 {
 	if (Swim.LedgeHeight <= 0.f)
 	{
@@ -111,15 +117,12 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		return N;
 	};
 	Fvector Probe(Feet.x, Surface - 0.26f, Feet.z);
-	if (!Space.RayPick(Probe, Forward, Radius + 0.22f, collide::rqtStatic, Hit, this))
-	{
-		return 0.f;
-	}
-	const Fvector Wall = Normal(Hit);
-	if (std::abs(Wall.dotproduct(Forward)) < 0.65f || std::abs(Wall.y) > 0.55f)
-	{
-		return 0.f;
-	}
+	// A shallow floating slab may have no solid face 26 cm underwater.
+	// Identify the support from above before requiring a wall for a land exit.
+	const bool WallHit = Space.RayPick(Probe, Forward, Radius + 0.22f, collide::rqtStatic, Hit, this);
+	const Fvector Wall = WallHit ? Normal(Hit) : Fvector(0.f, 0.f, 0.f);
+	const bool StaticLip = WallHit && std::abs(Wall.dotproduct(Forward)) >= 0.65f && std::abs(Wall.y) <= 0.55f;
+	if (!StaticLip && !Swim.Inertial) return 0.f;
 
 	// Check the lip, landing surface and head clearance. The tests only
 	// authorize a stroke. The collider remains live for the entire exit.
@@ -129,12 +132,36 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		return 0.f;
 	}
 	Probe.mad(Forward, Reach);
-	if (!Space.RayPick(Probe, Fvector(0.f, -1.f, 0.f), Swim.LedgeHeight + 0.23f, collide::rqtStatic, Hit, this)
-		|| Normal(Hit).y < 0.71f)
-	{
-		return 0.f;
-	}
+	const auto Mask = Swim.Inertial ? collide::rqtBoth : collide::rqtStatic;
+	const Fvector Down(0.f, -1.f, 0.f);
+	if (!Space.RayPick(Probe, Down, Swim.LedgeHeight + 0.23f, Mask, Hit, this)) return 0.f;
 	const float Top = Probe.y - Hit.range;
+	const auto* Deck = Hit.IsStatic() ? nullptr : Hit.GetDynamic();
+	if (!Deck)
+	{
+		if (!StaticLip || Normal(Hit).y < 0.71f) return 0.f;
+	}
+	else
+	{
+		auto* Object = const_cast<CObject*>(Deck);
+		auto* Holder = Object->cast_physics_shell_holder();
+		if (!Holder || Object->getDestroy() || Holder->cast_entity_alive()) return 0.f;
+		auto* Shell = Holder->PPhysicsShell();
+		if (!Shell || !Shell->isActive() || Top < Surface - 0.08f) return 0.f;
+		Shell->get_LinearVel(DeckVelocity);
+		if (!_valid(DeckVelocity) || std::abs(DeckVelocity.y) > 1.2f || DeckVelocity.square_magnitude() > 9.f)
+			return 0.f;
+		// Avoid a boost over a wall into a second physics object.
+		Fvector Block(Feet.x, Surface, Feet.z);
+		if (Space.RayPick(Block, Forward, Reach, collide::rqtBoth, Hit, this)
+			&& (Hit.IsStatic() || Hit.GetDynamic() != Deck)) return 0.f;
+		Fvector Test;
+		Test.mad(Probe, Forward, Radius);
+		if (!Space.RayPick(Test, Down, Swim.LedgeHeight + 0.23f, collide::rqtBoth, Hit, this) ||
+			Hit.IsStatic() || Hit.GetDynamic() != Deck || std::abs(Test.y - Hit.range - Top) > 0.60f * Radius)
+			return 0.f;
+	}
+
 	Fvector Size;
 	character_physics_support()->movement()->Box().getsize(Size);
 	const float Rise = Top - Feet.y;
@@ -160,18 +187,34 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 	{
 		Fvector Margin;
 		Margin.mad(Feet, Side, Offset);
-		Margin.y = Top + 0.04f;
+		float SideTop = Top;
+		if (Deck)
+		{
+			Fvector SideProbe;
+			SideProbe.mad(Margin, Forward, Reach);
+			SideProbe.y = Surface + Swim.LedgeHeight + 0.05f;
+			if (!Space.RayPick(SideProbe, Down, Swim.LedgeHeight + 0.23f, collide::rqtBoth, Hit, this)
+				|| Hit.IsStatic() || Hit.GetDynamic() != Deck) return 0.f;
+			SideTop = SideProbe.y - Hit.range;
+			if (std::abs(SideTop - Top) > 0.60f * std::abs(Offset) || SideTop > Surface + Swim.LedgeHeight)
+				return 0.f;
+		}
+		Margin.y = SideTop + 0.04f;
 		if (Space.RayPick(Margin, Forward, Reach + Radius * 0.6f, collide::rqtBoth, Hit, this))
 		{
 			return 0.f;
 		}
 		Margin.mad(Forward, Reach);
 		if (Space.RayPick(Margin, Fvector(0.f, 1.f, 0.f), Size.y + 0.18f, collide::rqtBoth, Hit, this) ||
-			!Space.RayPick(Margin, Fvector(0.f, -1.f, 0.f), 0.17f, collide::rqtStatic, Hit, this) || Normal(Hit).y < 0.71f)
+			(!Deck && (!Space.RayPick(Margin, Down, 0.17f, collide::rqtStatic, Hit, this) || Normal(Hit).y < 0.71f)))
 		{
 			return 0.f;
 		}
 	}
+#ifdef IXRAY_UNIT_TEST
+	if (Deck && Autotest::Active())
+		Msg("~ [water_deck] boarded candidate rise=%.3f velocity=(%.3f %.3f %.3f)", Rise, VPUSH(DeckVelocity));
+#endif
 	return Rise;
 }
 
@@ -251,15 +294,15 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 		const bool Down = (Wish & mcCrouch) != 0;
 		if (Up || Down)
 		{
-			Next.Direction.y = float(Up) - float(Down);
+			Next.Direction.y = Swim.Inertial && Up && !Down ? Next.Direction.y + 1.f : float(Up) - float(Down);
 		}
-		else if (std::abs(Next.Direction.y) < 0.10f)
+		else if (std::abs(Next.Direction.y) < (Swim.Inertial ? 0.025f : 0.10f))
 		{
 			Next.Direction.y = 0.f;
 		}
 		else if (Swim.Classic && Next.Direction.y > 0.f)
 		{
-			Next.Direction.y *= 2.5f;
+			Next.Direction.y += Swim.Inertial ? std::min(1.f, 2.f * Next.Direction.y) : 1.5f * Next.Direction.y;
 		}
 		if (Next.Direction.square_magnitude() > 1.f)
 		{
@@ -282,7 +325,7 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 			Character->GetVelocity(Motion);
 			if (Motion.y > -3.4f && Motion.x * Next.Direction.x + Motion.z * Next.Direction.z > -0.15f)
 			{
-				Next.LedgeRise = SwimLedgeRise(Feet, Water.Fluid.Surface, Next.Direction, Character->FootRadius());
+				Next.LedgeRise = SwimLedgeRise(Feet, Water.Fluid.Surface, Next.Direction, Character->FootRadius(), Next.DeckVelocity);
 			}
 			LedgeCooldown = Next.LedgeRise > 0.f ? 0.85f : 0.08f;
 		}

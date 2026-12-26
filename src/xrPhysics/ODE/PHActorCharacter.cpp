@@ -329,7 +329,56 @@ void CPHActorCharacter::InitContact(dContact* c,bool &do_collide,u16 material_id
 			c->surface.mu		=0.00f;
 		}
 		else
+		{
+			// Only a downward landing on the feet is eligible. A projectile,
+			// a closing wall or a platform striking from below still hurts.
+			const bool First = c->geom.g1 == m_wheel;
+			const bool Foot = First || c->geom.g2 == m_wheel;
+			const float Up = (First ? 1.f : -1.f) * c->geom.normal[1];
+			bool Support = false;
+			Fvector Motion(0.f, 0.f, 0.f);
+			if (Foot && Up > 0.71f && do_collide && SwimCommand.Enabled && SwimCommand.Tuning.Inertial
+				&& WaterPhysics::Enabled())
+			{
+				const auto& P = c->geom.pos;
+				const float Fall = -dBodyGetLinearVel(m_body)[1];
+				dGeomID Other = First ? c->geom.g2 : c->geom.g1;
+				if (auto* Body = dGeomGetBody(Other))
+				{
+					const auto* Data = retrieveGeomUserData(Other);
+					if (Data && Data->ph_ref_object && Data->ph_ref_object->ObjectPPhysicsShell())
+					{
+						dReal Bounds[6];
+						dGeomGetAABB(Other, Bounds);
+						const auto Water = WaterPhysics::Query(Fvector(P[0], Bounds[2] + 0.005f, P[2]));
+						if (Water.Wet && std::abs(Water.Surface - P[1]) <= 0.55f)
+						{
+							dVector3 Speed;
+							dBodyGetPointVel(Body, P[0], P[1], P[2], Speed);
+							Motion.set(Speed[0], Speed[1], Speed[2]);
+							Support = _valid(Motion) && Motion.square_magnitude() < 25.f;
+							if (Support && Fall > 3.f && Motion.y < 1.f)
+								LandingFactor = 0.55f;
+						}
+					}
+				}
+				else if (Fall > 3.f)
+				{
+					const auto Water = WaterPhysics::Query(Fvector(P[0], P[1] + 0.03f, P[2]));
+					if (Water.Wet) LandingFactor = 0.f;
+				}
+			}
 			inherited::InitContact(c,do_collide,material_idx_1,material_idx_2);
+			LandingFactor = 1.f;
+			if (Support && do_collide)
+			{
+				OnDeck = true;
+				DeckMotion = Motion;
+				// Let ODE friction transfer momentum between both bodies.
+				if (!is_control && !b_jump && !b_jumping)
+					c->surface.mu = std::max<dReal>(c->surface.mu, 1.2f);
+			}
+		}
 		if(b_restrictor&&
 			do_collide&&
 			!(b1 ? static_cast<CPHCharacter*>(retrieveGeomUserData(c->geom.g2)->ph_object)->ActorMovable():static_cast<CPHCharacter*>(retrieveGeomUserData(c->geom.g1)->ph_object)->ActorMovable())
@@ -434,6 +483,7 @@ bool CPHActorCharacter::UpdateSwim(const ActorWater::Command& Next, ActorWater::
 	if (!Next.Enabled || !b_single_game || !b_exist)
 	{
 		SwimCommand = {};
+		DryClock = 0.f;
 		SwimFeedback = {};
 		WaterMode = ActorWater::State::Dry;
 		ExitTime = 0.f;
@@ -450,10 +500,12 @@ bool CPHActorCharacter::UpdateSwim(const ActorWater::Command& Next, ActorWater::
 	SwimFeedback.Effort = 0.f;
 	// Several input updates can precede one physics tick at high render rates.
 	const float PendingRise = SwimCommand.LedgeRise;
+	const Fvector PendingDeck = SwimCommand.DeckVelocity;
 	SwimCommand = Next;
 	if (PendingRise > 0.f && Next.Wet && Next.Direction.y >= 0.f && Next.Direction.square_magnitude() > 0.01f)
 	{
 		SwimCommand.LedgeRise = PendingRise;
+		SwimCommand.DeckVelocity = PendingDeck;
 	}
 	if (!IsEnabled() && !b_non_interactive && (Next.Wet || SwimFeedback.Air < 1.f))
 	{
@@ -475,7 +527,7 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 	const Immersion Water = Inspect(Feet, SwimCommand.HeadHeight, WaterMode, SwimCommand.Tuning.Classic);
 	WaterMode = Water.Mode;
 	const Parameters& Tuning = SwimCommand.Tuning;
-	const float Suffocating = Breathe(SwimFeedback.Air, Water.HeadWet, Step, SwimCommand.BreathSeconds, Tuning.RecoverySeconds);
+	const float Suffocating = BreatheReserve(SwimFeedback.Air, DryClock, Water.HeadWet, Step, SwimCommand.BreathSeconds, Tuning);
 	SwimFeedback.DrowningLoss += Tuning.Drowning * Suffocating;
 	if (!Water.HeadWet)
 	{
@@ -497,6 +549,11 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 	const Fvector Velocity = cast_fv(dBodyGetLinearVel(m_body));
 	const Fvector Relative = Fvector().sub(Velocity, Water.Fluid.Flow);
 	const float Drag = std::clamp(Water.Fluid.Drag, 0.f, 12.f);
+	if (OnDeck && !Swimming(WaterMode))
+	{
+		ExitTime = 0.f;
+		return false;
+	}
 	if (ExitTime > 0.f)
 	{
 		ExitTime = std::max(0.f, ExitTime - Step);
@@ -542,6 +599,7 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 			ExitDirection.normalize_safe();
 		}
 		ExitDirection.mul(std::min(3.f, Tuning.Speed));
+		ExitDirection.add(SwimCommand.DeckVelocity);
 		dBodyAddForce(m_body, m_mass * (ExitDirection.x - Velocity.x) / Step, m_mass * Delta / Step, m_mass * (ExitDirection.z - Velocity.z) / Step);
 		ExitTime = 0.65f;
 		return true;

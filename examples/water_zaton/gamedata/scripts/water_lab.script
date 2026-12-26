@@ -216,6 +216,42 @@ local function advance(job)
         finish(job, "All shells active.")
         return
     end
+    if job.grate then
+        local p=actor:position()
+        if (p.x+268)^2+(p.z-110)^2>2.25 or math.abs(p.y+7.2)>4.3 then
+            return finish(job,"Move to -268,-6.8,110 first.")
+        end
+        for _,x in ipairs({-270,-269,-268,-267.3}) do
+            for _,z in ipairs({112.8,114,115.2}) do
+                if not location(actor,x,z,0.5) or not level.water_at(vec(x,-10.35,z)) then
+                    return finish(job,"Clear deep water needed.")
+                end
+            end
+        end
+        job.start=time_global()
+        if not cargo(job,actor,"wp_lab_lift",vec(-270,-7.515,114)) or
+           not cargo(job,actor,"wp_lab_float",vec(-268.07,-9.39,113.4)) or
+           not cargo(job,actor,"wp_lab_float",vec(-268.07,-9.39,114.58)) then
+            return finish(job,"Grate creation failed.")
+        end
+        return
+    end
+    if job.pontoon then
+        local p=actor:position()
+        if (p.x+268)^2+(p.z-110)^2>1.0 or math.abs(p.y+7.2)>4.3 then
+            return finish(job,"Move to -268,-6.8,110 first.")
+        end
+        for _,x in ipairs({-268.9,-268,-267.1}) do
+            for _,z in ipairs({112.55,113.45,114.35}) do
+                if not location(actor,x,z,job.height) then return finish(job,"Pontoon cell blocked.") end
+            end
+        end
+        job.start=time_global()
+        if not cargo(job,actor,"wp_lab_pontoon",vec(-268,-7.2+job.height,113.45)) then
+            finish(job,"Pontoon creation failed.")
+        end
+        return
+    end
     local lv, gv = actor:level_vertex_id(), actor:game_vertex_id()
     if not level.valid_vertex_id(lv) then
         finish(job, "Actor has no valid level vertex.")
@@ -272,6 +308,29 @@ end
 function report()
     bind()
     state.inspect = true
+end
+
+function grate()
+    if not ready() or not system_ini():section_exist("wp_lab_lift") or
+        not system_ini():section_exist("wp_lab_float") then return end
+    if state.clear or state.job or #state.items>0 then
+        note("Run water_lab.clear() before another test.")
+        return
+    end
+    bind()
+    state.job={grate=true, pending={}, count=3, height=-0.315, start=time_global()}
+    note("Grate queued with two independent floats at -268, -7.2, 114.")
+end
+
+function pontoon()
+    if not ready() or not system_ini():section_exist("wp_lab_pontoon") then return end
+    if state.clear or state.job or #state.items>0 then
+        note("Run water_lab.clear() before another test.")
+        return
+    end
+    bind()
+    state.job={pontoon=true, pending={}, count=1, height=0.26, start=time_global()}
+    note("Pontoon queued at -268, -6.94, 113.45.")
 end
 
 function platform()

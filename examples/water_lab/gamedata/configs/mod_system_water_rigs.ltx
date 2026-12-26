@@ -1,0 +1,30 @@
+; Rigid bodies for the water lab. Geometry and bone masses come from fixtures.py.
+[wp_lab_pontoon]:physic_object
+$spawn = "water_lab\pontoon"
+visual = water_lab\pontoon.ogf
+water_displacement = 0.420
+water_drag = 2.5
+water_angular_drag = 4
+
+[wp_lab_lift]:physic_object
+$spawn = "water_lab\hinged grate"
+visual = water_lab\lift.ogf
+fixed_bones = anchor
+water_buoyancy = 0.018
+water_drag = 0.55
+water_angular_drag = 0.65
+
+[wp_lab_float]:physic_object
+$spawn = "water_lab\loose float"
+visual = water_lab\float.ogf
+water_displacement = 0.090
+water_drag = 1.65
+water_angular_drag = 1.8
+water_carry = true
+
+[wp_lab_pair]:physic_object
+$spawn = "water_lab\articulated raft"
+visual = water_lab\pair.ogf
+water_displacement = 0.215
+water_drag = 1.4
+water_angular_drag = 1.7
