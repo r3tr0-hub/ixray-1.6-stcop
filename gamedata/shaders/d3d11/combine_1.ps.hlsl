@@ -62,7 +62,16 @@ float4 main(PSInputFullscreen I) : SV_Target
 
 	float3 Color = Occ * Ambient + Light;
 	
-    float Fog = saturate(O.ViewDist * fog_params.w + fog_params.x);
+    // A ray to the shore crosses two media. Use underwater extinction only
+    // up to the interface. Otherwise a shallow dive erases the entire coast.
+    float fogPath = O.ViewDist;
+    if (water_camera.x > 0.f && O.Depth > 0.02f)
+    {
+        float rise = mul((float3x3)m_invV, O.View).y;
+        float waterPath = min(O.ViewDist, water_camera.x / max(rise, 0.00001f));
+        fogPath = waterPath + (O.ViewDist - waterPath) * 0.045f;
+    }
+    float Fog = saturate(fogPath * fog_params.w + fog_params.x);
 	Fog = GammaToLinear(Fog);
 	
 	Color = lerp(Color, GammaToLinear(fog_color.xyz), Fog);

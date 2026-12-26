@@ -26,6 +26,7 @@ class CEntityAlive : public CEntity {
 private:
 	typedef	CEntity			inherited;	
 	u32						m_used_time;
+	float m_waterSeconds = 0.f;
 	u16						m_lastHitBoneID = u16(-1);
 	ALife::_OBJECT_ID		m_lastHitWhoID = ALife::_OBJECT_ID(-1);
 public:

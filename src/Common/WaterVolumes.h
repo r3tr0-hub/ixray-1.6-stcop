@@ -22,6 +22,8 @@ namespace WaterVolumes
 		float FlowX = 0, FlowY = 0, FlowZ = 0, Damage = 0;
 		u32 VisualProfile = 0, SoundProfile = 0;
 		xr_vector<Point> Points;
+		float Travel = 0.f, Rate = 0.45f;
+
 	};
 
 	inline bool Finite(float Value)
@@ -96,6 +98,7 @@ namespace WaterVolumes
 		}
 		xr_vector<u32> Ids;
 		size_t Budget = 32000000;
+		u32 Moving = 0;
 		for (const Volume& V : Volumes)
 		{
 			auto Fail = [&](const char* Reason)
@@ -107,6 +110,19 @@ namespace WaterVolumes
 				return false;
 			};
 			const size_t N = V.Points.size();
+			if (!InRange(V.Travel, 0.f, 1000.f) || !InRange(V.Rate, 0.001f, 20.f))
+				return Fail("invalid travel or speed");
+			if (V.Travel > 0.f)
+			{
+				if (++Moving > 4 || V.Density <= 0.f || V.Surface - V.Bottom - V.Travel < 0.01f || N != 4)
+					return Fail("motion requires a wet rectangle, at least 1 cm residual depth and max four per map");
+				for (size_t I = 0; I < N; ++I)
+				{
+					Point A = V.Points[I], B = V.Points[(I + 1) % N];
+					if (std::abs(A.X - B.X) > 0.0005f && std::abs(A.Z - B.Z) > 0.0005f)
+						return Fail("moving water must be aligned with the X and Z axes");
+				}
+			}
 			if (!V.Id || N < 3 || N > 512 || V.Priority < -100000 || V.Priority > 100000 || V.VisualProfile > 255 || V.SoundProfile > 255)
 			{
 				return Fail("invalid id, priority, profile or vertex count");
@@ -171,6 +187,11 @@ namespace WaterVolumes
 			for (Point P : V.Points)
 			{
 				Field(P.X); Field(P.Z);
+			}
+			if (V.Travel > 0.f)
+			{
+				Text += " lift";
+				Field(V.Travel); Field(V.Rate);
 			}
 			Text += '\n';
 		}
@@ -249,7 +270,8 @@ namespace WaterVolumes
 					return false;
 				}
 			}
-			if (!Next().empty())
+			const auto Extension = Next();
+			if (!Extension.empty() && (Extension != "lift" || !Read(V.Travel) || !Read(V.Rate) || !Next().empty()))
 			{
 				return false;
 			}

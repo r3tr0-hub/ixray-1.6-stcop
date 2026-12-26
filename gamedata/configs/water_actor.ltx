@@ -1,4 +1,7 @@
 [actor]
+; Set false to use the original assisted surface profile in this section.
+; The three survival modifiers and air_hud apply to BOTH profiles.
+classic_movement = true
 ; Speeds in m/s, acceleration and braking in m/s^2.
 speed            = 2.8
 vertical_speed   = 2.1
@@ -11,6 +14,7 @@ freeboard        = 0.16
 wading_penalty   = 0.57
 ; Highest static lip above water in m. Zero disables assisted exits.
 ledge_height     = 0.50
+auto_exit        = false
 
 ; Optional survival modifiers, zero for standard movement.
 weight_penalty   = 0
@@ -21,4 +25,23 @@ stamina_cost     = 0
 breath_seconds   = 16
 recovery_seconds = 5
 drowning         = 0.12
+drown_recovery   = 0
 air_hud          = true
+
+[classic]
+; All speeds are relative to the current. Idle sink only applies without input.
+speed            = 3.8
+vertical_speed   = 3.8
+idle_sink        = 1.2
+acceleration     = 25
+braking          = 6
+freeboard        = 0.16
+wading_penalty   = 0.24
+auto_exit        = true
+ledge_height     = 0.50
+; Standalone breath reserve, in seconds. No shared HEV power in CoP.
+breath_seconds   = 22
+recovery_seconds = 8
+drowning         = 0.10
+; Reimburse only oxygen deprivation after surfacing, as fraction of health/s.
+drown_recovery   = 0.05

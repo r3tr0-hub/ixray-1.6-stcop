@@ -31,9 +31,81 @@ constants buffer descr:
 //#define USE_VIBRANCE
 //#define USE_LUT_TEXTURE
 
+// A sparse field of flecks on three intersecting families of world-space
+// planes. The ray is clipped at opaque depth and at the liquid surface.
+// Only the two nearest planes of each family can contribute to the view.
+float WaterFlecks(float3 origin, float3 ray, float reach)
+{
+    float incidence = abs(ray.z);
+    if (incidence < 0.18f)
+        return 0.f;
+    float side = sign(ray.z);
+    float plane = floor(origin.z * side) + 1.f;
+    float visibility = smoothstep(0.18f, 0.65f, incidence);
+    float particles = 0.f;
+    [unroll]
+    for (uint stepIndex = 0; stepIndex < 2; ++stepIndex)
+    {
+        float distanceAlongRay = (plane - origin.z * side) / incidence;
+        float2 cell = (origin.xy + distanceAlongRay * ray.xy) * 2.85f;
+        float3 seed = frac(float3(floor(cell), plane * side) * float3(0.1031f, 0.11369f, 0.13787f));
+        seed += dot(seed, seed.yzx + 19.19f);
+        float3 jitter = frac((seed.xxy + seed.yzz) * seed.zyx);
+        float2 delta = frac(cell) - (0.08f + jitter.xy * 0.84f);
+        float r = 0.0045f + 0.007f * jitter.z + 0.006f * distanceAlongRay;
+        float fade = saturate((reach - distanceAlongRay) * 8.f)
+            * smoothstep(0.075f, 0.30f, distanceAlongRay) * saturate(1.f - distanceAlongRay * 0.50f);
+        particles += fade * (0.25f + 0.75f * jitter.z) * saturate(1.f - dot(delta, delta) / (r * r));
+        plane += 1.f;
+    }
+    return particles * visibility;
+}
+
+float2 WaterLens(float2 uv)
+{
+    float2 edge = min(uv, 1.f - uv);
+    float fade = saturate(min(edge.x, edge.y) * 35.f);
+    float2 wave = sin(uv.yx * float2(20.f, 14.f) + timers.x * float2(2.0f, -1.6f));
+    wave += 0.40f * sin(uv.xy * float2(41.f, 36.f) - timers.x * 2.6f);
+    // A brief, draining film at emergence, without moving the HUD.
+    float film = water_camera.y * water_camera.y;
+    float stream = sin(30.f * uv.x + 2.3f * sin(13.f * uv.x) + 0.6f * uv.y);
+    float2 streak = float2(0.0014f * stream, 0.005f * stream * stream);
+    return uv + fade * (0.00135f * water_control.z * wave + film * streak);
+}
+
+float3 WaterScatter(float2 uv, float3 color)
+{
+    float depth = s_position.SampleLevel(smp_nofilter, uv, 0).x;
+    // Keep near HUD geometry clear of the world-space particle field.
+    if (depth < 0.02f)
+        return color;
+    float4 view = mul(m_invP, float4(uv * float2(2.f, -2.f) + float2(-1.f, 1.f) - m_taa_jitter.xy, depth, 1.f));
+    float3 ray = mul((float3x3)m_invV, normalize(view.xyz));
+    float reach = min(2.f, length(view.xyz) / max(view.w, 0.00001f));
+    if (ray.y > 0.0001f)
+        reach = min(reach, water_camera.x / ray.y);
+    float3 drift = float3(water_camera.z, 0.f, water_camera.w) * 0.32f + float3(0.016f, 0.024f, -0.013f);
+    float3 anchor = eye_position - drift * timers.x;
+    float motes = WaterFlecks(anchor, ray, reach) + WaterFlecks(anchor.yzx, ray.yzx, reach)
+        + WaterFlecks(anchor.zxy, ray.zxy, reach);
+    float atten = saturate(0.14f * water_camera.x + 0.24f * reach);
+    float3 cast = lerp(float3(0.56f, 0.91f, 0.98f), float3(0.77f, 0.86f, 0.52f), water_control.w);
+    float3 result = color * lerp(1.f, cast, atten);
+    float3 ambient = saturate(0.18f + L_hemi_color.rgb * 0.6f);
+    result += cast * motes * ambient * (0.32f + 0.16f * water_control.w);
+    return lerp(color, result, water_control.z);
+}
+
 float3 main(PSInputFullscreen I) : SV_Target
 {
+    [branch]
+    if (water_control.z > 0.f || water_camera.y > 0.f)
+        I.texcoord = WaterLens(I.texcoord);
     float3 Color = max(0.0f, dof(I.texcoord));
+    [branch]
+    if (water_camera.x > 0.f)
+        Color = WaterScatter(I.texcoord, Color);
     float4 Bloom = s_bloom.Sample(smp_rtlinear, I.texcoord);
 	
     float Exposure = s_tonemap.Load(uint3(0, 0, 0)).x;

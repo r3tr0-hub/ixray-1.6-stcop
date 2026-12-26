@@ -65,6 +65,7 @@
 	</normal>
 	<l_special>
 		<pass vs="water" ps="waterd"/>
+		<cull_mode mode="none"/>
 		<blend enable="1" src="srcalpha" dest="invsrcalpha"/>
 		<zb test="1" write="0"/>
 		<fog value="0"/>

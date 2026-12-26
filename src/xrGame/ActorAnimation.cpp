@@ -905,8 +905,20 @@ void CActor::g_SetAnimation( u32 mstate_rl )
 	// Legs
 	if (ActorWater::Swimming(WaterMode) && !(mstate_rl & mcClimb))
 	{
-		const char* Cycle = WaterMode == ActorWater::State::Diving ? "water_dive" : (SwimMoving ? "water_swim" : "water_tread");
-		M_legs = Visual()->dcast_PKinematicsAnimated()->ID_Cycle_Safe(Cycle);
+		auto* Animated = Visual()->dcast_PKinematicsAnimated();
+		const bool Diving = WaterMode == ActorWater::State::Diving;
+		if (Diving)
+		{
+			M_legs = Animated->ID_Cycle_Safe(SwimMoving ? "water_dive" : "water_drift");
+		}
+		if (!M_legs)
+		{
+			M_legs = Animated->ID_Cycle_Safe(SwimMoving ? "water_swim" : "water_tread");
+		}
+		if (!_i && !m_bAnimTorsoPlayed)
+		{
+			M_torso = Animated->ID_Cycle_Safe(Diving ? "water_dive_torso" : (SwimMoving ? "water_swim_torso" : "water_tread_torso"));
+		}
 		if (!M_legs)
 		{
 			M_legs = ST->jump_idle;

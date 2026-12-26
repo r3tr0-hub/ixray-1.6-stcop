@@ -84,6 +84,7 @@ struct SBullet
 	ALife::_OBJECT_ID targetID;
 
 	bool density_mode;
+	float water_drag = 0.19f;
 	float density;
 	Fvector begin_density;
 	bool operator==(u32 ID) { return ID == m_dwID; }
@@ -157,6 +158,10 @@ protected:
 	bool ClearDynamicObjectHit = false;
 	xr_vector<SBullet*> m_Bullets_Tracers;
 	xr_vector<_event> m_Events;
+	struct WaterFX { Fvector From, To; float Strength; bool Entry, Exit; };
+	xr_vector<WaterFX> m_WaterFX;
+	bool TravelWater(SBullet& Bullet, const Fvector& A, const Fvector& B, bool FreeFlight);
+
 
 #ifdef DEBUG
 	typedef xr_vector<Fvector> BulletPoints;

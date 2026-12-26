@@ -1,0 +1,42 @@
+-- Controller for the second basin. 82 is an authored ID in the test scene.
+local id, top, bottom = 82, 1.30, 0.05
+local function active()
+    return level.name() == "water_lab" and level.water_enabled() and level.water_get_surface(id) > -100000
+end
+
+function lower()
+    return active() and level.water_set_surface(id, bottom, 0)
+end
+
+function raise()
+    return active() and level.water_set_surface(id, top, 0)
+end
+
+function cycle()
+    if not lower() then log1("[water_gate] FAIL start") return end
+    wait(3400)
+    local down = level.water_get_surface(id)
+    local surface = vector():set(13.5, 0.6, 5)
+    local dry = not level.water_at(surface)
+    local a, b = vector():set(13.5, 3, 5), vector():set(13.5, -2, 5)
+    local length = level.water_trace_length(a,b)
+    log1(string.format("[water_gate] low=%.4f wet_length=%.4f",down,length))
+    if not raise() then log1("[water_gate] FAIL reset") return end
+    wait(3400)
+    local high = level.water_get_surface(id)
+    local length2 = level.water_trace_length(a,b)
+    local ok = math.abs(down-bottom)<0.002 and math.abs(high-top)<0.002 and dry and level.water_at(surface)
+        and math.abs(length-1.55)<0.002 and math.abs(length2-2.8)<0.002 and not level.water_set_surface(id,-6,0)
+    log1(string.format("[water_gate] %s high=%.4f wet_length=%.4f",ok and "PASS" or "FAIL",high,length2))
+end
+
+function check()
+    if not active() then log1("[water_gate] FAIL wrong map") return end
+    get_console():execute("set_actor_position 14.5,1.7,6")
+    wait(450)
+    if level.water_lab_shot then
+        local fired = level.water_lab_shot()
+        log1("[water_gate] shot="..tostring(fired))
+    end
+    cycle()
+end

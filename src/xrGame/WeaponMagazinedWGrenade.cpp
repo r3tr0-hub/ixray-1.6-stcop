@@ -551,6 +551,7 @@ bool CWeaponMagazinedWGrenade::Action(u16 cmd, u32 flags)
 
 void CWeaponMagazinedWGrenade::FireStart()
 {
+	if (WaterBlocksFire()) return;
 	if (!m_bGrenadeMode)
 	{
 		inherited::FireStart();

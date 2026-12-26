@@ -35,3 +35,84 @@ function restore(wood, drum, steel, neutral)
     end
     log1("[water_props] " .. (passed and "PASS" or "FAIL") .. " restored shells")
 end
+
+-- A dedicated disposable profile. Use the actual crosshair ray, key binding,
+-- swimming requests and camera rotation, with no prop movement from Lua.
+local carry_run
+function carry()
+    if carry_run or level.name() ~= "zaton" or not level.water_enabled() or
+        not system_ini():section_exist("wp_lab_case") then
+        log1("[water_carry] FAIL use a fresh isolated Zaton game")
+        return
+    end
+    local key = bind_to_dik(key_bindings.kUSE, 0)
+    if not key or key < 0 then log1("[water_carry] FAIL no use binding") return end
+    local run = {start=time_global(), next=0}
+    carry_run = run
+    local function use()
+        level.press_action(key)
+        level.release_action(key)
+    end
+    local function stop(ok, msg)
+        if db.actor and db.actor:alive() then
+            db.actor:set_movement_state(1,16,false)
+            db.actor:set_movement_state(1,128,false)
+        end
+        run.done = true
+        log1("[water_carry] "..(ok and "PASS " or "FAIL ")..msg)
+        return true
+    end
+    RegisterScriptCallback("actor_on_update", function()
+        if run.done then return end
+        local actor = db.actor
+        if not actor or not actor:alive() then return end
+        if not run.placed then
+            actor:set_actor_position(vector():set(-268,-6.8,110))
+            actor:set_actor_direction(0)
+            run.placed = true
+        elseif not run.id and level.water_head_wet() and device().cam_pos.y < -7.9 then
+            local p,dir = device().cam_pos,device().cam_dir
+            local spawn = vector():set(p.x+1.25*dir.x,p.y-.25+1.25*dir.y,p.z+1.25*dir.z)
+            if not level.water_at(spawn) then stop(false,"dry drop point") return end
+            local ent = alife():create("wp_lab_case",spawn,actor:level_vertex_id(),actor:game_vertex_id())
+            if not ent then stop(false,"spawn") return end
+            run.id = ent.id
+        end
+    end)
+    level.add_call(function()
+        if run.done then return true end
+        local actor,t = db.actor,(time_global()-run.start)*0.001
+        if not actor or not actor:alive() or t>12 then return stop(false,"timeout") end
+        if not run.placed then return false end
+        actor:set_movement_state(1,16,not run.released)
+        actor:set_movement_state(1,128,run.released ~= nil)
+        local obj = run.id and level.object_by_id(run.id)
+        if not obj or not obj:get_physics_shell() then return false end
+        local pos = obj:position()
+        if t>=run.next then
+            log1(string.format("[water_carry] t=%.3f camera_y=%.3f box=(%.3f %.3f %.3f)",
+                t,device().cam_pos.y,pos.x,pos.y,pos.z))
+            run.next=t+0.4
+        end
+        if not run.taken then
+            local target = level.get_target_obj()
+            if target and target:id()==run.id and level.water_head_wet() then
+                run.taken,run.x,run.z=t,pos.x,pos.z
+                log1(string.format("[water_carry] use #%d range=%.3f",run.id,level.get_target_dist()))
+                use()
+            end
+        elseif not run.released then
+            actor:set_actor_direction(math.min(1.45,(t-run.taken)*1.25))
+            if t-run.taken>1.65 then
+                use()
+                run.released,run.depth=t,-7.2-pos.y
+                run.travel=math.sqrt((run.x-pos.x)^2+(run.z-pos.z)^2)
+            end
+        elseif t-run.released>4.5 then
+            local rise=run.depth+pos.y+7.2
+            return stop(run.depth>0.65 and run.travel>0.85 and math.abs(pos.y+7.2)<0.48 and rise>0.55,
+                string.format("release_depth=%.3f travel=%.3f rise=%.3f",run.depth,run.travel,rise))
+        end
+        return false
+    end, function() end)
+end

@@ -1,6 +1,8 @@
 #include "StdAfx.h"
 #include "pch_script.h"
 #include "entity_alive.h"
+#include "../xrPhysics/WaterPhysics.h"
+#include "WaterMedia.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
 #include "../xrPhysics/PhysicsShell.h"
@@ -274,6 +276,31 @@ void CEntityAlive::shedule_Update(u32 dt)
 
 	//condition update with the game time pass
 	conditions().UpdateConditionTime	();
+	if (Local() && g_Alive() && !cast_actor() && (cast_stalker() || cast_base_monster()) && WaterPhysics::Enabled() && Visual())
+	{
+		Fvector Head;
+		Center(Head);
+		Head.y+=std::max(0.06f,(Head.y-Position().y)*0.78f);
+		const auto Fluid=WaterPhysics::Query(Head);
+		if (Fluid.Wet)
+		{
+			const char* Name=cNameSect().c_str();
+			const float Grace=pSettings->read_if_exists<float>(Name,"water_breath_seconds",cast_stalker()?18.f:7.f);
+			const float Damage=pSettings->read_if_exists<float>(Name,"water_drowning",cast_stalker()?0.09f:0.18f);
+			const float Seconds=std::min(dt,500u)*0.001f;
+			const float Before=m_waterSeconds;
+			m_waterSeconds+=Seconds;
+			if (int(Before*1.5f)!=int(m_waterSeconds*1.5f) && Fluid.Depth<1.6f)
+			{
+				Head.y=Fluid.Surface;
+				WaterMedia::Impact(Head,0.5f);
+			}
+			const float Exposed=std::isfinite(Grace) && Grace>=0.f ? std::clamp(m_waterSeconds-Grace,0.f,Seconds) : 0.f;
+			const float Drowning=std::isfinite(Damage) ? std::clamp(Damage,0.f,1.f) : 0.f;
+			conditions().ChangeHealth(-Drowning*Exposed-Fluid.Damage*Seconds);
+		}
+		else m_waterSeconds=0.f;
+	}
 	conditions().UpdateCondition		();
 	
 	//Обновление партиклов огня

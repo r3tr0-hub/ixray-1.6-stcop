@@ -4,7 +4,7 @@ from collections import Counter
 import math
 from pathlib import Path
 import struct
-from generate import chunks, geometry, PROPS
+from generate import chunks, geometry, PROPS, LIFT_ID, LIFT
 
 
 def require(ok, message):
@@ -41,14 +41,15 @@ def verify_spawn(data, extra):
         x,y,z = struct.unpack_from("<fff",payload,2)
         if section == b"water_lab_actor":
             require(math.dist((x,y,z),(-14,.46,-7)) < 1e-4, "Actor off the dry deck")
-        if section == b"physic_object":
+        if section in (b"physic_object", b"wp_demo_raft", b"wp_demo_load", b"wp_demo_case"):
             require(math.dist((x,y,z),(-14,.46,-7)) > 3, "Prop near actor")
             require(-11<x<8 and -4<z<12 and y>0, f"Bad drop position of {name!r}")
             require(any(prop.replace("/", "\\").encode()+b"\0" in packet for prop in PROPS),
                     f"Missing visual for {name!r}")
-    require(objects == {b"climable_object":1,b"graph_point":1,b"water_lab_actor":1,b"physic_object":5+extra},
+    require(objects == {b"climable_object":1,b"graph_point":1,b"water_lab_actor":1,b"physic_object":5+extra,
+                        b"wp_demo_raft":1,b"wp_demo_load":1,b"wp_demo_case":1},
             f"Unexpected spawn counts {objects}")
-    print(f"Spawn: lab actor, graph point, ladder and {5+extra} physical objects")
+    print(f"Spawn: lab actor, graph point, ladder and {8+extra} physical objects")
 
 
 def verify_water(path):
@@ -57,7 +58,12 @@ def verify_water(path):
     source = geometry()[2]
     require(len(rows) == len(source)+1, "Volume count differs from source")
     for row,text in zip(source,rows[1:]):
-        values = list(map(float,text.split()))
+        fields = text.split()
+        if row[0] == LIFT_ID:
+            require(len(fields) == len(row)+3 and fields[-3] == "lift" and
+                    all(abs(float(a)-b)<1e-5 for a,b in zip(fields[-2:], LIFT)), "Wrong lift settings")
+            fields = fields[:-3]
+        values = list(map(float,fields))
         require(len(values)==len(row) and all(abs(a-b)<1e-5 for a,b in zip(values,row)),
                 f"Export differs from source at volume {row[0]}")
     print(f"Water: {len(source)} exported volumes match the source within 0.01 mm")

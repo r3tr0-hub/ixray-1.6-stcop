@@ -10,6 +10,8 @@
 #include "pch_script.h"
 #include "ai_stalker.h"
 #include "ai_stalker_impl.h"
+#include "../../Actor.h"
+#include "../../../xrPhysics/WaterPhysics.h"
 #include "../../script_entity_action.h"
 #include "../../Inventory.h"
 #include "../../InventoryWeaponSlotLayout.h"
@@ -200,6 +202,24 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 		}
 	}
 
+	const auto LeadSwimmer=[&]()
+	{
+		// Keep scripted shots and snipers untouched. Ordinary shore fire may
+		// lead a submerged player so bullet trails cross the field of view.
+		if (!g_actor || !g_actor->HeadUnderwater() || sniper_fire_mode() ||
+			memory().enemy().selected()!=g_actor || WaterPhysics::Query(P).Wet ||
+			Random.randI(5)>=3) return;
+		Fvector Target=g_actor->Position();
+		Target.y+=1.2f;
+		Fvector Forward=g_actor->Direction();
+		Forward.y=0.f;
+		Forward.normalize_safe();
+		Target.mad(Forward,1.15f);
+		Fvector Aim;
+		Aim.sub(Target,P);
+		if (Aim.square_magnitude()>4.f && Aim.normalize_safe().dotproduct(D)>0.88f)
+			D=Aim;
+	};
 	switch (movement().body_state())
 	{
 	case eBodyStateStand:
@@ -231,6 +251,7 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 			D.setHP(-movement().m_head.target.yaw, -movement().m_head.target.pitch);
 		}
 
+		LeadSwimmer();
 		return;
 	}
 	case eBodyStateCrouch:
@@ -249,6 +270,7 @@ void CAI_Stalker::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 			D.setHP(-movement().m_head.target.yaw, -movement().m_head.target.pitch);
 		}
 
+		LeadSwimmer();
 		return;
 	}
 	default: NODEFAULT;

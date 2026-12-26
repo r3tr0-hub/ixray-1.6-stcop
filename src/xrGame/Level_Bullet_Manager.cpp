@@ -5,6 +5,8 @@
 #include "StdAfx.h"
 #include "Level.h"
 #include "Level_Bullet_Manager.h"
+#include "../xrPhysics/WaterPhysics.h"
+#include "WaterMedia.h"
 #include "game_cl_base.h"
 #include "Actor.h"
 #include "FlamethrowerTraceCollision.h"
@@ -357,6 +359,25 @@ void CBulletManager::AddBullet(
 	
 	bullet.Init(position, direction, starting_speed, power, impulse, sender_id, sendersweapon_id, e_hit_type, maximum_distance, cartridge, air_resistance_factor, SendHit);
 	bullet.flags.aim_bullet = AimBullet;
+	if (WaterPhysics::Enabled() && !bullet.flags.magnetic_beam)
+	{
+		auto* W = Level().Objects.net_Find(sendersweapon_id);
+		const char* Section = W ? W->cNameSect().c_str() : nullptr;
+		const auto Param = [Section](const char* Name, float Default)
+		{
+			if (!Section || !pSettings->section_exist(Section)) return Default;
+			const float Value = pSettings->read_if_exists<float>(Section,Name,Default);
+			return std::isfinite(Value) ? Value : Default;
+		};
+		bullet.water_drag = std::clamp(Param("water_bullet_drag",0.19f),0.f,3.f);
+		if (WaterPhysics::Query(position).Wet)
+		{
+			const float Factor=std::clamp(Param("water_muzzle_velocity",0.6f),0.05f,1.f);
+			bullet.speed *= Factor;
+			bullet.start_velocity.mul(Factor);
+		}
+	}
+
 	
 	if (!IsGameTypeSingle())
 	{
@@ -953,6 +974,45 @@ IC float SqrDistancePointToSegment(const Fvector& pt, const Fvector& orig, const
 }
 }
 
+// Apply the wet part of the actual travelled segment. Defer effects until
+// CommitEvents, keeping scene/particle calls outside the ray query.
+bool CBulletManager::TravelWater(SBullet& B, const Fvector& A, const Fvector& C, bool FreeFlight)
+{
+	if (!WaterPhysics::Enabled() || B.flags.magnetic_beam) return false;
+	WaterPhysics::WetSpan Spans[16];
+	const u32 Count=WaterPhysics::Trace(A,C,Spans,16);
+	if (!Count) return false;
+	float Length=0.f;
+	const Fvector Delta=Fvector().sub(C,A);
+	const float Scale=std::clamp(B.speed/550.f,0.3f,1.8f);
+	for (u32 I=0; I<Count; ++I)
+	{
+		const auto& S=Spans[I];
+		Fvector First, Last;
+		First.mad(A,Delta,S.From);
+		Last.mad(A,Delta,S.To);
+		Length+=First.distance_to(Last);
+		if (m_WaterFX.size()<64) m_WaterFX.push_back({First,Last,Scale,S.Entry,S.Exit});
+	}
+	// The existing hit/penetration code uses speed relative to max_speed.
+	// Keep the dry muzzle reference unchanged.
+	// On a free chord try_update_bullet reports the speed at the start of
+	// the step. Rebase from its end so gravity and wind keep accumulating.
+	// Collision callbacks already have the velocity at the instant of impact.
+	if (FreeFlight && B.water_drag>0.f && Length>0.f)
+	{
+		const Fvector Gravity{0.f,-m_fGravityConst,0.f};
+		const float Resistance=IsGameTypeSingle() ? m_fAirResistanceK : B.air_resistance;
+		const Fvector V=trajectory_velocity(B.start_velocity,Gravity,wind,Resistance,B.life_time);
+		B.speed=V.magnitude();
+		B.dir=Fvector(V).normalize_safe();
+	}
+	B.speed*=std::exp(-B.water_drag*Length);
+	if (WaterMedia::Debug>0)
+		Msg("* Water: shot length=%.3f speed=%.2f intervals=%u",Length,B.speed,Count);
+	return Length>0.f && B.water_drag>0.f;
+}
+
 bool CBulletManager::firetrace_callback(const collide::rq_result& result, LPVOID params)
 {
 	bullet_test_callback_data& data = *(bullet_test_callback_data*)params;
@@ -1041,6 +1101,8 @@ bool CBulletManager::firetrace_callback(const collide::rq_result& result, LPVOID
 	{
 		return true;
 	}
+
+	if (bullet_manager.TravelWater(bullet,bullet.bullet_pos,collide_position,false) && bullet.speed < 1.f) { bullet.speed=0.f; return false; }
 
 	// статический объект
 	if (result.valid() && result.IsStatic())
@@ -1217,9 +1279,24 @@ bool CBulletManager::process_bullet(collide::rq_results& storage, SBullet& bulle
 				break;
 			}
 
+			const Fvector SegmentStart=bullet.bullet_pos;
 			if (!try_update_bullet(bullet, gravity, wind, air_resistance, time))
 			{
 				return false;
+			}
+			if (TravelWater(bullet,SegmentStart,bullet.bullet_pos,true))
+			{
+				if (bullet.speed < 1.f) return false;
+				// Rebase at the real end of this chord. A subsequent dry step
+				// must not restore the energy lost in water.
+				bullet.start_position=bullet.bullet_pos;
+				bullet.start_velocity.mul(bullet.dir,bullet.speed);
+				bullet.born_time+=iFloor(time*1000.f);
+				bullet.life_time=0.f;
+				high-=time;
+				low=0.f;
+				if (high<=EPS_S) return true;
+				continue;
 			}
 
 			if (fsimilar(time, high))
@@ -1649,6 +1726,14 @@ void CBulletManager::OnFrame()
 void CBulletManager::CommitEvents()
 {
 	PROF_EVENT("CBulletManager::CommitEvents");
+	for (const auto& Hit : m_WaterFX)
+	{
+		if (Hit.Entry) WaterMedia::Impact(Hit.From,Hit.Strength);
+		if (Hit.Exit) WaterMedia::Impact(Hit.To,Hit.Strength*0.7f);
+		WaterMedia::Trail(Hit.From,Hit.To);
+	}
+	m_WaterFX.clear();
+
 
 	if (m_Events.size() > 1000)
 	{

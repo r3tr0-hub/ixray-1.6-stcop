@@ -74,6 +74,24 @@ void TestIndex()
 	float Sum = 0;
 	I.Column(0, -20, 20, 0, [&](const Volume&, float Low, float High) { Sum += High - Low; return true; });
 	Expect(Sum == 7.f, "exclusive displacement");
+	Index Moving;
+	auto Pool=Rect(1,0,0,-4,1,1,1000);
+	Pool.Travel=2.f;
+	xr_string Error;
+	auto Text=Serialize({Pool,Rect(2,2,2,-3,1,3,0)});
+	Expect(Parse(Text.data(),Text.size(),Moving.Volumes,Error) && Moving.Volumes.front().Travel==2.f,"moving format");
+	Moving.Build();
+	Moving.Volumes[0].Surface=-1.f;
+	Expect(!Moving.At(1,0,1)&&Moving.At(1,-2,1),"retreating surface");
+	float Wet=0.f;
+	auto Add=[&](float A,float B){ Wet+=B-A; return true; };
+	Moving.Trace(1,2,1,1,-6,1,Add);
+	Expect(std::abs(Wet-3.f/8.f)<1.e-6f,"vertical bullet entry and floor");
+	Wet=0.f;
+	Moving.Trace(-1,-2,3,7,-2,3,Add);
+	Expect(std::abs(Wet-0.25f)<1.e-6f,"horizontal bullet and dry cut");
+	Pool.Travel=6.f;
+	Expect(!Validate({Pool},Error),"reject dry moving floor");
 	std::mt19937 Rng(781);
 	for (u32 N = 8; N < 520; ++N)
 	{

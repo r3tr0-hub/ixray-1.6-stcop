@@ -4,6 +4,8 @@
 
 #include "StdAfx.h"
 
+#include "../xrPhysics/WaterPhysics.h"
+#include "WaterMedia.h"
 #include "Explosive.h"
 
 #include "../xrPhysics/PhysicsShell.h"
@@ -638,6 +640,13 @@ void CExplosive::ExplodeParams(const Fvector& pos,
 	//m_bReadyToExplode = true;
 	m_explosion_flags.set	(flReadyToExplode,true);
 	m_vExplodePos			= pos;
+	const auto Fluid = WaterPhysics::Query(pos);
+	if (Fluid.Wet && Fluid.Depth < 4.f)
+	{
+		Fvector Top=pos;
+		Top.y=Fluid.Surface;
+		WaterMedia::Impact(Top, std::clamp(2.5f-Fluid.Depth*0.45f,0.7f,2.5f),true);
+	}
 	m_vExplodePos.y			+= 0.1f;// fake
 	m_vExplodeDir			= dir;
 }
@@ -751,6 +760,17 @@ void CExplosive::ExplodeWaveProcessObject(collide::rq_results& storage, CPhysics
 #endif
 
 	float l_effect=ExplosionEffect(storage,this,l_pGO,m_vExplodePos,m_fBlastRadius);
+	if (WaterPhysics::Enabled())
+	{
+		const auto Origin=WaterPhysics::Query(m_vExplodePos);
+		const auto Target=WaterPhysics::Query(l_goPos);
+		const bool Deep=Origin.Wet && Origin.Depth>0.60f;
+		const bool FullyWet=pActor ? pActor->HeadUnderwater() : Target.Wet && Target.Depth>=l_pGO->Radius();
+		if ((Deep && !Target.Wet) || (!Origin.Wet && FullyWet))
+			l_effect*=0.15f;
+		else if (Origin.Wet!=Target.Wet)
+			l_effect*=0.55f;
+	}
 	float l_impuls	= m_fBlastHitImpulse * l_effect;
 	float l_hit		= m_fBlastHit * l_effect;
 

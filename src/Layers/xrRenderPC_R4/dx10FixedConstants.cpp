@@ -180,7 +180,8 @@ void FixedConstants::UpdateFrame()
 			cpu_frame.L_hemi_color.set(m.hemi_color);
 			cpu_frame.L_sky_color.set(m.sky_color.x, m.sky_color.y, m.sky_color.z, m.sky_rotation);
 		}
-		cpu_frame.water_intensity.set(m.m_fWaterIntensity, m.m_fWaterIntensity, m.m_fWaterIntensity, WaterView::Depth());
+		WaterView::Read(cpu_frame.Water);
+		cpu_frame.water_intensity.set(m.m_fWaterIntensity, m.m_fWaterIntensity, m.m_fWaterIntensity, cpu_frame.Water.Camera.x);
 		cpu_frame.sun_shafts_intensity.set(m.m_fSunShaftsIntensity, m.m_fSunShaftsIntensity, m.m_fSunShaftsIntensity, 0);
 		// no level at the main menu
 		const float snowmask = g_pGameLevel ? (float)g_pGameLevel->UseSnowmask : 0.f;

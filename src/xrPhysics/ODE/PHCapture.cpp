@@ -15,6 +15,8 @@
 #include "MathUtilsOde.h"
 #include "PHElement.h"
 #include "PHDynamicData.h"
+#include "WaterDisplacement.h"
+#include "../WaterPhysics.h"
 
 //#include "characterphysicssupport.h"
 ///////////////////////////////////////////////////////////////////////////////////
@@ -77,7 +79,7 @@ void CPHCapture::PhDataUpdate(dReal step)
 		break;
 	case cstPulling:  PullingUpdate();
 		break;
-	case cstCaptured: CapturedUpdate(step);
+	case cstCaptured: if (!m_water_carry) CapturedUpdate(step);
 		break;
 	case cstReleased: ReleasedUpdate();
 		break;
@@ -94,6 +96,33 @@ void CPHCapture::PhTune(dReal step)
 
 	if(!m_taget_object || !elem || !elem->get_body())
 		return;
+
+	if (m_water_carry && e_state == cstCaptured)
+	{
+		if (!WaterPhysics::Enabled() || Invalid() || !elem->CanDisplaceWater())
+		{
+			Release();
+			return;
+		}
+		Fvector Error, Center;
+		elem->GetGlobalPositionDynamic(&Center);
+		Error.mad(Device.vCameraPosition, Device.vCameraDirection, 1.12f);
+		Error.y -= 0.12f;
+		Error.sub(Center);
+		if (!_valid(Error) || Error.square_magnitude() > 2.3f * 2.3f ||
+			Center.distance_to_sqr(m_character->PhysicsRefObject()->ObjectXFORM().c) > 3.5f * 3.5f)
+		{
+			Release();
+			return;
+		}
+		elem->Enable();
+		dBodyID Body = elem->get_body();
+		const auto* V = dBodyGetLinearVel(Body);
+		const auto Force = WaterDisplacement::CarryAcceleration({Error.x, Error.y, Error.z}, {V[0], V[1], V[2]},
+			ph_world->Gravity(), step) * elem->getMass();
+		dBodyAddForce(Body, Force.X, Force.Y, Force.Z);
+		return;
+	}
 
 	bool act_capturer = !!(m_character && m_character->CPHObject::is_active());
 	bool act_taget = elem->isEnabled();

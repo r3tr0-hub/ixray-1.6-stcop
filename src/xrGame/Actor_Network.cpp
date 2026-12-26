@@ -15,6 +15,7 @@
 #include "ActorEffector.h"
 #include "ui/UIArtefactPanel.h"
 #include "../xrPhysics/IPHWorld.h"
+#include "../xrPhysics/WaterPhysics.h"
 #include "../xrPhysics/ActorCameraCollision.h"
 #include "Level.h"
 #include "game_cl_base.h"
@@ -1514,6 +1515,48 @@ ACTOR_DEFS::SMemoryPos*				CActor::FindMemoryPos (u32 Time)
 namespace ActorWater
 {
 	constexpr u32 AirTag = 0x31524941; // AIR1
+	constexpr u32 MotionTag = 0x314d4157; // WAM1
+	constexpr u32 MaxPlanes = 4;
+
+	struct SavedState
+	{
+		WaterPhysics::MovingPlane Planes[MaxPlanes]{};
+		u32 LevelId = 0;
+		u32 Count = 0;
+		float Debt = 0.f;
+
+		static u32 CurrentLevel()
+		{
+			if (!g_pGameLevel)
+				return 0;
+			const shared_str Name = Level().name();
+			return Name.size() ? crc32(*Name, Name.size()) : 0;
+		}
+
+		bool Capture(float DrowningDebt)
+		{
+			Debt = DrowningDebt;
+			LevelId = CurrentLevel();
+			if (LevelId && IsGameTypeSingle() && WaterPhysics::Enabled())
+			{
+				Count = std::min(MaxPlanes, WaterPhysics::MovingPlanes(Planes, MaxPlanes));
+			}
+			return Debt > 0.f || Count > 0;
+		}
+
+		void Apply(float& DrowningDebt) const
+		{
+			DrowningDebt = std::isfinite(Debt) ? std::clamp(Debt, 0.f, 1.f) : 0.f;
+			if (!LevelId || LevelId != CurrentLevel() || !IsGameTypeSingle() || Count > MaxPlanes)
+				return;
+			for (u32 I = 0; I < Count; ++I)
+			{
+				const auto& P = Planes[I];
+				if (std::isfinite(P.Surface) && std::isfinite(P.Target) && std::isfinite(P.Rate))
+					WaterPhysics::RestoreMotion(P.Id, P.Surface, P.Target, P.Rate);
+			}
+		}
+	};
 }
 
 void CActor::save(NET_Packet& output_packet)
@@ -1558,6 +1601,22 @@ void CActor::save(NET_Packet& output_packet)
 	{
 		output_packet.w_u32(ActorWater::AirTag);
 		output_packet.w_float(Air);
+	}
+	ActorWater::SavedState WaterSave;
+	if (WaterSave.Capture(DrowningDebt))
+	{
+		output_packet.w_u32(ActorWater::MotionTag);
+		output_packet.w_float(WaterSave.Debt);
+		output_packet.w_u32(WaterSave.LevelId);
+		output_packet.w_u32(WaterSave.Count);
+		for (u32 I = 0; I < WaterSave.Count; ++I)
+		{
+			const auto& P = WaterSave.Planes[I];
+			output_packet.w_u32(P.Id);
+			output_packet.w_float(P.Surface);
+			output_packet.w_float(P.Target);
+			output_packet.w_float(P.Rate);
+		}
 	}
 
 	//output_packet.w_u8(u8(m_inventory_disabled));
@@ -1634,6 +1693,35 @@ void CActor::load(IReader& input_packet)
 			input_packet.seek(Start);
 		}
 	}
+	DrowningDebt = 0.f;
+	if (input_packet.elapsed() >= 16)
+	{
+		const auto Start = input_packet.tell();
+		if (input_packet.r_u32() == ActorWater::MotionTag)
+		{
+			ActorWater::SavedState WaterSave;
+			WaterSave.Debt = input_packet.r_float();
+			WaterSave.LevelId = input_packet.r_u32();
+			WaterSave.Count = input_packet.r_u32();
+			if (WaterSave.Count <= ActorWater::MaxPlanes &&
+				input_packet.elapsed() >= static_cast<intptr_t>(16 * WaterSave.Count))
+			{
+				for (u32 I = 0; I < WaterSave.Count; ++I)
+				{
+					auto& P = WaterSave.Planes[I];
+					P.Id = input_packet.r_u32();
+					P.Surface = input_packet.r_float();
+					P.Target = input_packet.r_float();
+					P.Rate = input_packet.r_float();
+				}
+				WaterSave.Apply(DrowningDebt);
+			}
+			else
+				input_packet.seek(Start);
+		}
+		else
+			input_packet.seek(Start);
+	}
 
 	//set_inventory_disabled(!!input_packet.r_u8());
 	//set_pda_disabled(!!input_packet.r_u8());
@@ -1698,6 +1786,7 @@ void CActor::Serialize(ISaveObject& Object)
 		{
 			ResetSwimControl();
 			Air = 1.f;
+			DrowningDebt = 0.f;
 		}
 		if (!Object.IsSave() || Air < 1.f)
 		{
@@ -1705,6 +1794,30 @@ void CActor::Serialize(ISaveObject& Object)
 			{
 				Object << Air;
 				Air = std::isfinite(Air) ? std::clamp(Air, 0.f, 1.f) : 1.f;
+			}
+		}
+
+		ActorWater::SavedState WaterSave;
+		if (!Object.IsSave() || WaterSave.Capture(DrowningDebt))
+		{
+			BEGIN_CHUNK(Object, "CActor::WaterMotionV1")
+			{
+				Object << WaterSave.Debt;
+				Object << WaterSave.LevelId;
+				Object << WaterSave.Count;
+				if (WaterSave.Count <= ActorWater::MaxPlanes)
+				{
+					for (u32 I = 0; I < WaterSave.Count; ++I)
+					{
+						auto& P = WaterSave.Planes[I];
+						Object << P.Id;
+						Object << P.Surface;
+						Object << P.Target;
+						Object << P.Rate;
+					}
+					if (!Object.IsSave())
+						WaterSave.Apply(DrowningDebt);
+				}
 			}
 		}
 

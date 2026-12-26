@@ -1,5 +1,6 @@
 #include "StdAfx.h"
 #include "Weapon.h"
+#include "../xrPhysics/WaterPhysics.h"
 #include "Weapons/Components/HudCartridges.h"
 #include "Weapons/WeaponBoneVisibility.h"
 #include "entity_alive.h"
@@ -2668,8 +2669,27 @@ void CWeapon::UpdatePosition_alt(const Fmatrix& trans)
 	VERIFY(!fis_zero(DET(renderable.xform)));
 }
 
+bool CWeapon::WaterBlocksFire()
+{
+	if (!WaterPhysics::Enabled() || !H_Parent() || !IsGameTypeSingle() || cast_weapon_knife()) return false;
+	auto* Player=H_Parent()->cast_actor();
+	if (!Player || !Player->HeadUnderwater()) return false;
+	const char* Section=cNameSect().c_str();
+	if (IsGrenadeMode() || cast_weapon_rg6())
+		return !pSettings->read_if_exists<bool>(Section,"water_fire_grenade",false);
+	// The authored CoP slot is stable even if the player moves a rifle to
+	// another slot. Addons can give any weapon an explicit override.
+	const bool Handgun=pSettings->read_if_exists<int>(Section,"slot",-1)==1;
+	return !pSettings->read_if_exists<bool>(Section,"water_fire",Handgun);
+}
+
 bool CWeapon::Action(u16 cmd, u32 flags) 
 {
+	if (cmd==kWPN_FIRE && (flags & CMD_START) && WaterBlocksFire())
+	{
+		FireEnd();
+		return true;
+	}
 	if(inherited::Action(cmd, flags)) return true;
 
 	

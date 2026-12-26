@@ -30,7 +30,7 @@ def fields(run, prefix):
     return dict(word.split("=", 1) for word in lines[0].split()[1:])
 
 
-def check_restore(source, run, slot, air, position):
+def check_restore(source, run, slot, air, position, breath):
     require(f"server({slot}/single/alife/load)" in source, "different slot loaded")
     post = re.search(r"\[autotest\] post:\s*run_string\s+water_actor_qa\.restore\(([^)]+)\)", source)
     require(post, "missing restore command")
@@ -46,13 +46,13 @@ def check_restore(source, run, slot, air, position):
     require(0 <= float(restored["drift"]) <= 0.9, "position mismatch")
     require(-0.01 <= saved - actual <= 0.20 and actual > 0.05, "oxygen mismatch")
     if delay >= 0:
-        require(saved - actual <= delay / 16 + 0.055, "oxygen use exceeds the warmup interval")
+        require(saved - actual <= delay / breath + 0.055, "oxygen use exceeds the warmup interval")
     startup, recovery = fields(run, "warmup"), fields(run, "recovered")
     frames, changes = int(startup["wet_frames"]), int(startup["oxygen_updates"])
     require(0 <= changes <= frames, "invalid warmup counters")
     seconds = float(startup["wet_seconds"])
     if frames > 0:
-        require(seconds >= 0 and abs(saved - actual - seconds / 16) <= 0.035,
+        require(seconds >= 0 and abs(saved - actual - seconds / breath) <= 0.035,
                 "oxygen use inconsistent with measured submerged time")
         require(seconds < 0.2 or changes > 0, "missing oxygen updates during warmup")
     require(int(recovery["increases"]) >= 2 and float(recovery["air"]) >= actual + 0.039
@@ -74,9 +74,8 @@ def check_restore(source, run, slot, air, position):
         for earlier, later in zip(all_samples, all_samples[1:]):
             previous, value = float(earlier[2]), float(later[2])
             if earlier[3] == later[3] == "1":
-                # The native report interval is 0.5 s. A 16 s breath should
-                # spend about 0.03125 of the original reserve between reports.
-                require(0.018 <= previous - value <= 0.055, "unexpected native underwater oxygen rate")
+                # The native report interval is 0.5 s, with frame quantisation.
+                require(0.28 / breath <= previous - value <= 0.88 / breath, "unexpected native underwater oxygen rate")
             elif earlier[3] == later[3] == "0":
                 require(0 <= value - previous <= 0.16, "unexpected native recovery rate")
             else:
@@ -94,8 +93,11 @@ def main():
     parser.add_argument("--save", type=Path)
     parser.add_argument("--restore", type=Path)
     parser.add_argument("--drown", type=Path)
+    parser.add_argument("--recover-damage", type=Path)
+    parser.add_argument("--breath", type=float, default=22., help="Effective breath seconds (16 for first version)")
     args = parser.parse_args()
-    require(args.save or args.drown, "supply --save or --drown")
+    require(1 <= args.breath <= 1800, "invalid breath capacity")
+    require(args.save or args.drown or args.recover_damage, "supply --save, --drown or --recover-damage")
     require(not args.restore or args.save, "--restore requires its matching --save log")
     if args.save:
         _, run = read_run(args.save, "save")
@@ -107,18 +109,25 @@ def main():
         print(f"PASS save {slot} air={air} feet={position} sample={saved['source']}")
         if args.restore:
             source, run = read_run(args.restore, "restore")
-            check_restore(source, run, slot, air, position)
+            check_restore(source, run, slot, air, position, args.breath)
         else:
             print('-autotest -autotest_warmup 4 -autotest_frames 2600 -autotest_timeout 300 '
                   f'-autotest_post_cmd "run_string water_actor_qa.restore({air},{position})" '
                   f'-autotest_cmd "water_debug 1;start server({slot}/single/alife/load) client(localhost)"')
-    if args.drown:
-        _, run = read_run(args.drown, "drown")
+    for path, mode in ((args.drown, "drown"), (args.recover_damage, "recover_damage")):
+        if not path:
+            continue
+        _, run = read_run(path, mode)
         exhausted, damage = fields(run, "exhausted"), fields(run, "damage")
         require(float(exhausted["t"]) > 0 and float(exhausted["hp"]) > 0, "missing exhaustion")
         require(float(damage["lost_hp"]) >= 0.035 and float(damage["seconds"]) >= 0.45,
                 "insufficient measured drowning damage")
-        print(f"PASS drown lost_hp={damage['lost_hp']} seconds={damage['seconds']}")
+        if mode == "recover_damage":
+            recovery = fields(run, "repaid")
+            require(float(recovery["amount"]) >= 0.04 and 0.3 < float(recovery["seconds"]) < 4.1
+                    and float(recovery["air"]) >= 0.05, "missing or instantaneous health recovery")
+            print(f"PASS recovery amount={recovery['amount']} seconds={recovery['seconds']}")
+        print(f"PASS {mode} lost_hp={damage['lost_hp']} seconds={damage['seconds']}")
 
 
 if __name__ == "__main__":

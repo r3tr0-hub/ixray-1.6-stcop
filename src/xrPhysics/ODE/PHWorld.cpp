@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 
 #include "PHWorld.h"
+#include "../WaterPhysics.h"
 #include "tri-colliderknoopc/dTriList.h"
 #include "PhysicsCommon.h"
 #include "ExtendedGeom.h"
@@ -285,6 +286,7 @@ void CPHWorld::Step()
 
 	++m_steps_num;
 	++m_steps_short_num;
+	if (!IsFreezed()) WaterPhysics::StepMotion(fixed_step);
 	Device.StatPhysics()->ph_collision.Begin	();
 
 

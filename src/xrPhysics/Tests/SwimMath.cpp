@@ -25,7 +25,11 @@ int main()
 	Expect(Classify(true, true, true, 1.8f, 1.6f, State::Surface) == State::Diving, "underwater");
 	Expect(Classify(true, true, false, 0.95f, 1.6f, State::Surface) == State::Deep, "leave threshold");
 
-	const Parameters Settings;
+	Expect(Classify(true, true, false, 0.90f, 1.6f, State::Deep, true) == State::Surface, "classic waist");
+	Expect(Classify(true, true, false, 0.82f, 1.6f, State::Surface, true) == State::Surface, "classic hysteresis");
+	Expect(Classify(true, true, false, 0.79f, 1.6f, State::Surface, true) == State::Deep, "classic exit");
+	const Parameters Settings = Parameters::SurfaceAssist();
+	const Parameters Classic;
 	for (const int Hz : {25, 50, 100, 200})
 	{
 		const float Step = 1.f / Hz;
@@ -54,6 +58,47 @@ int main()
 		Expect(std::abs(Velocity) < 0.001f, "stable idle");
 		Expect(VerticalTarget(1.f, Depth, Settings) < 0.01f, "no surface launch");
 		Expect(VerticalTarget(-1.f, Depth, Settings) < -1.f, "dive");
+		Air = 1.f;
+		Damage = 0.f;
+		for (int I = 0; I < 24 * Hz; ++I)
+		{
+			Damage += Classic.Drowning * Breathe(Air, true, Step, Classic.BreathSeconds, Classic.RecoverySeconds);
+		}
+		Expect(Air == 0.f && std::abs(Damage - 0.20f) < 0.0004f, "classic breath and exhaustion");
+		float Debt = Damage;
+		float Repaid = 0.f;
+		for (int I = 0; I < 9 * Hz; ++I)
+		{
+			Breathe(Air, false, Step, Classic.BreathSeconds, Classic.RecoverySeconds);
+			Repaid += RecoverDrowning(Debt, 0.9f, Step, Classic.DrownRecovery);
+		}
+		Expect(std::abs(Repaid - Damage) < 0.0001f && Debt == 0.f && Air == 1.f, "recovery limited to drowning");
+		Debt = 0.5f;
+		Expect(RecoverDrowning(Debt, 0.f, 1.f, Classic.DrownRecovery) == 0.f && Debt == 0.f, "no banked healing");
+
+		ActorWater::Velocity Motion{};
+		for (int I = 0; I < Hz; ++I)
+			Motion = Stroke(Motion, {1, 0, 0}, 0.5f, 3.f, Step, Classic);
+		Expect(std::abs(Motion.X - 3.8f) < 0.002f && Motion.Y == 0.f, "steady forward stroke");
+		const float ForwardSpeed = Motion.X;
+		Motion = Stroke(Motion, {-1, 0, 0}, 0.5f, 3.f, Step, Classic);
+		Expect(Motion.X > 0.f && Motion.X < ForwardSpeed, "no instantaneous reversal");
+		for (int I = 0; I < Hz; ++I)
+			Motion = Stroke(Motion, {-1, 0, 0}, 0.5f, 3.f, Step, Classic);
+		Expect(std::abs(Motion.X + 3.8f) < 0.002f, "reverse stroke");
+		for (int I = 0; I < Hz; ++I)
+			Motion = Stroke(Motion, {}, 0.5f, 3.f, Step, Classic);
+		Expect(std::abs(Motion.X) < 0.001f && std::abs(Motion.Y + Classic.IdleSink) < 0.001f, "idle drift");
+		const float Sink = Motion.Y;
+		Depth = 2.f;
+		for (int I = 0; I < 4 * Hz; ++I)
+		{
+			Motion = Stroke(Motion, {0, 1, 0}, Depth, 3.f, Step, Classic);
+			Depth -= Motion.Y * Step;
+			Expect(std::isfinite(Depth) && Depth > -0.3f, "no surface launch");
+		}
+		Expect(std::abs(Depth + Classic.Freeboard) < 0.001f, "hold jump for surface");
+		std::printf("%d Hz: classic forward %.4f, idle %.4f, freeboard %.4f, restored %.5f\n", Hz, ForwardSpeed, Sink, -Depth, Repaid);
 		std::printf("%d Hz: damage %.6f, freeboard %.6f m, speed %.6f m/s\n", Hz, Damage, -Depth, Velocity);
 	}
 

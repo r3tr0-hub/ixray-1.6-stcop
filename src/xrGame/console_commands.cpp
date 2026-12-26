@@ -3358,7 +3358,7 @@ public:
 };
 
 #ifdef IXRAY_UNIT_TEST
-bool StartWaterShoreTest(CActor& Player);
+bool StartWaterShoreTest(CActor& Player, bool Ledge);
 class CCC_WaterTest final : public IConsole_Command
 {
 public:
@@ -3374,9 +3374,10 @@ public:
 		Fvector Start;
 		char Extra;
 		CActor* Player = g_pGameLevel && Level().CurrentControlEntity() ? Level().CurrentControlEntity()->cast_actor() : nullptr;
-		if (xr_strcmp(Args, "shore") == 0)
+		const bool Ledge = xr_strcmp(Args, "ledge") == 0;
+		if (Ledge || xr_strcmp(Args, "shore") == 0)
 		{
-			if (!Player || !StartWaterShoreTest(*Player))
+			if (!Player || !StartWaterShoreTest(*Player, Ledge))
 			{
 				Msg("! [water_shore] FAIL: expected water_lab with a live player and movement bindings");
 				Autotest::Complete(false);

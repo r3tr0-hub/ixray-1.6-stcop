@@ -92,7 +92,7 @@ namespace WaterVolumes
 					I = B.End;
 					continue;
 				}
-				if (B.Item != Parent && Fn(Volumes[B.Item]))
+				if (B.Item != Parent && Volumes[B.Item].Surface >= YMin && Fn(Volumes[B.Item]))
 				{
 					return true;
 				}
@@ -152,6 +152,55 @@ namespace WaterVolumes
 				A = B;
 			}
 			return Candidate;
+		}
+
+		// Cut a trajectory at horizontal faces and every footprint crossing.
+		// Midpoint membership resolves overlaps, concave shorelines and dry masks
+		// just like the actor probes. Adjacent wet intervals are coalesced.
+		template<class Visitor>
+		void Trace(float X, float Y, float Z, float X1, float Y1, float Z1, Visitor Emit) const
+		{
+			const float DX=X1-X, DY=Y1-Y, DZ=Z1-Z;
+			if (!Finite(DX) || !Finite(DY) || !Finite(DZ) || DX*DX+DY*DY+DZ*DZ < 1.e-12f) return;
+			xr_vector<float> Cuts;
+			const float R = 0.5f * std::max(std::abs(DX), std::abs(DZ));
+			Visit(X+DX*0.5f, std::min(Y,Y1), std::max(Y,Y1), Z+DZ*0.5f, R, [&](const Volume& V)
+			{
+				if (Cuts.empty()) { Cuts.push_back(0); Cuts.push_back(1); }
+				auto Cut = [&](float T){ if (T>0.f && T<1.f) Cuts.push_back(T); };
+				if (DY != 0.f) { Cut((V.Bottom-Y)/DY); Cut((V.Surface-Y)/DY); }
+				Point A=V.Points.back();
+				for (Point B : V.Points)
+				{
+					const double U=double(B.X)-A.X, W=double(B.Z)-A.Z;
+					const double Det=DX*W-DZ*U;
+					if (Det != 0.0)
+					{
+						const double Q=((A.X-X)*DZ-(A.Z-Z)*DX)/Det;
+						if (Q>=0.0 && Q<=1.0) Cut(float(((A.X-X)*W-(A.Z-Z)*U)/Det));
+					}
+					A=B;
+				}
+				return false;
+			});
+			if (Cuts.empty()) return;
+			std::sort(Cuts.begin(), Cuts.end());
+			float Start=-1.f;
+			for (size_t I=1; I<Cuts.size(); ++I)
+			{
+				const float T=(Cuts[I]+Cuts[I-1])*0.5f;
+				if (Cuts[I]<=Cuts[I-1]) continue;
+				if (At(X+T*DX,Y+T*DY,Z+T*DZ))
+				{
+					if (Start<0) Start=Cuts[I-1];
+				}
+				else if (Start>=0)
+				{
+					if (!Emit(Start,Cuts[I-1])) return;
+					Start=-1.f;
+				}
+			}
+			if (Start>=0) Emit(Start,1.f);
 		}
 
 		// Split at the next actual boundary, including the floor and ceiling of dry voids.

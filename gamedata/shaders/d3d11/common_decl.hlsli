@@ -39,6 +39,13 @@ cbuffer cb_frame : register(b0)
     float4 vehicle_cabin_min[8];
     float4 vehicle_cabin_max[8];
     float4 vehicle_cabin_center[8];
+    // See WaterView::Effects. Keep existing offsets intact.
+    float4 water_control;
+    float4 water_camera;
+    float4 water_rect[4];
+    float4 water_level[4];
+    float4 water_origin[12];
+    float4 water_shape[12];
 };
 
 

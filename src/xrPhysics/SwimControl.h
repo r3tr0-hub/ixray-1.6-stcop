@@ -20,6 +20,8 @@ namespace ActorWater
 	{
 		float Air = 1.f;
 		float HealthLoss = 0.f;
+		float DrowningLoss = 0.f;
+		float BreathingTime = 0.f;
 		float Effort = 0.f;
 	};
 
@@ -31,14 +33,14 @@ namespace ActorWater
 		bool HeadWet = false;
 	};
 
-	inline Immersion Inspect(const Fvector& Feet, float HeadHeight, State Previous)
+	inline Immersion Inspect(const Fvector& Feet, float HeadHeight, State Previous, bool Classic)
 	{
 		const auto Probe = [&Feet](float Height)
 		{
 			return WaterPhysics::Query(Fvector(Feet.x, Feet.y + Height, Feet.z));
 		};
 		const auto Foot = Probe(0.03f);
-		const auto Torso = Probe(HeadHeight * 0.53f);
+		const auto Torso = Probe(HeadHeight * (Classic ? 0.495f : 0.53f));
 		const auto Head = Probe(HeadHeight);
 		Immersion Result;
 		Result.Fluid = Torso.Wet ? Torso : (Head.Wet ? Head : Foot);
@@ -46,7 +48,7 @@ namespace ActorWater
 		Result.HeadWet = Head.Wet && Head.Depth > 0.f;
 		// Debounce the camera-independent animation state but never the actual breath.
 		const bool Diving = Result.HeadWet && (Previous == State::Diving || Head.Depth > 0.025f);
-		Result.Mode = Classify(Foot.Wet, Torso.Wet, Diving, Result.Depth, HeadHeight, Previous);
+		Result.Mode = Classify(Foot.Wet, Torso.Wet, Diving, Result.Depth, HeadHeight, Previous, Classic);
 		return Result;
 	}
 }

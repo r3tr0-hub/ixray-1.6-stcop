@@ -56,6 +56,7 @@
 #include "Bolt.h"
 #include "../xrEngine/IGame_Persistent.h"
 #include "map_manager.h"
+#include "../xrPhysics/WaterPhysics.h"
 #include "map_location.h"
 #include "game_news.h"
 
@@ -1893,6 +1894,16 @@ void CActor::ActorUse()
 			element = (u16)RQ.element;
 		}
 
+		if (object && IsGameTypeSingle() && WaterPhysics::Enabled() && RQ.range <= 2.f &&
+			!m_use_disabled && !object->cast_inventory_item() && !object->cast_entity_alive() &&
+			pSettings->read_if_exists<bool>(object->cNameSect(), "water_carry", false))
+		{
+			// A second use has already requested release above. Do not start
+			// another capture until the contact callback has detached.
+			if (!character_physics_support()->movement()->PHCapture())
+				character_physics_support()->movement()->PHCaptureObject(object, static_cast<u16>(BI_NONE));
+			return;
+		}
 		if (object && isKeyHeld)
 		{
 			// Sprint + use on a car pushes it instead of entering it. The

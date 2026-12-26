@@ -11,6 +11,7 @@ struct ElementSample
 {
 	CPHElement* Element;
 	Immersion State;
+	float Footprint = 0.f;
 };
 
 // Owned by the shell. Allocated only when the spatial sphere reaches water.
@@ -25,6 +26,7 @@ struct ShellState
 	Fvector LastSurface{};
 	float LastSpeed = 0.f;
 	float LastVolume = 0.f;
+	float LastImpact = 1.f;
 	float Cooldown = 0.f;
 	float WakeCooldown = 0.f;
 	bool Wet = false;

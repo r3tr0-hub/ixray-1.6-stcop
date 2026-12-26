@@ -22,7 +22,7 @@ inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Ste
 	const Vector Point = Origin + Result.Center;
 	const Vector Offset = Point - FromODE(dBodyGetPosition(Body));
 	const Vector Omega = FromODE(dBodyGetAngularVel(Body));
-	const Vector Moment = Offset.Cross({0.f, Result.Lift, 0.f});
+	const Vector Moment = Offset.Cross({0.f, Result.Lift, 0.f}) + Result.CurrentTorque;
 
 	// Bound the angular impulse of a very light or thin object, without
 	// suppressing righting torque on ordinary props or altering joint forces.
@@ -38,7 +38,7 @@ inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Ste
 	dBodyVectorFromWorld(Body, Omega.X, Omega.Y, Omega.Z, LocalOmega);
 	dMULTIPLY0_331(LocalMomentum, Body->mass.I, LocalOmega);
 	dBodyVectorToWorld(Body, LocalMomentum[0], LocalMomentum[1], LocalMomentum[2], Momentum);
-	const Vector Torque = FromODE(Momentum) * -Result.AngularRate - Moment * Excess;
+	const Vector Torque = FromODE(Momentum) * -Result.AngularRate + Result.CurrentTorque - Moment * Excess;
 	if (!Torque.Finite() || !Point.Finite() || !ValidFloat(Delta) || !Result.Drag.Finite() || !ValidFloat(Result.Lift))
 	{
 		return false;

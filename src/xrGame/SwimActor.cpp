@@ -23,9 +23,11 @@ void CActor::LoadSwimSettings()
 	string_path Path{};
 	FS.update_path(Path, _game_config_, Filename);
 	const CInifile Config(Path);
-	const auto Read = [&Config](const char* Name, float& Value, float Low, float High)
+	const bool Classic = Config.read_if_exists<bool>("actor", "classic_movement", true);
+	Swim = Classic ? ActorWater::Parameters{} : ActorWater::Parameters::SurfaceAssist();
+	const auto Read = [&Config, Classic](const char* Name, float& Value, float Low, float High)
 	{
-		const float Raw = Config.read_if_exists<float>("actor", Name, Value);
+		const float Raw = Config.read_if_exists<float>(Classic ? "classic" : "actor", Name, Value);
 		if (std::isfinite(Raw))
 		{
 			Value = std::clamp(Raw, Low, High);
@@ -39,13 +41,21 @@ void CActor::LoadSwimSettings()
 	Read("buoyancy", Swim.Buoyancy, 0.f, 3.f);
 	Read("freeboard", Swim.Freeboard, 0.04f, 0.30f);
 	Read("wading_penalty", Swim.WadingPenalty, 0.f, 0.90f);
-	Read("weight_penalty", Swim.WeightPenalty, 0.f, 1.f);
-	Read("fatigue_penalty", Swim.FatiguePenalty, 0.f, 1.f);
-	Read("stamina_cost", Swim.StaminaCost, 0.f, 1.f);
+	Read("idle_sink", Swim.IdleSink, 0.f, 4.f);
+	const auto Common = [&Config](const char* Name)
+	{
+		const float Raw = Config.read_if_exists<float>("actor", Name, 0.f);
+		return std::isfinite(Raw) ? std::clamp(Raw, 0.f, 1.f) : 0.f;
+	};
+	Swim.WeightPenalty = Common("weight_penalty");
+	Swim.FatiguePenalty = Common("fatigue_penalty");
+	Swim.StaminaCost = Common("stamina_cost");
 	Read("breath_seconds", Swim.BreathSeconds, 1.f, 1800.f);
 	Read("recovery_seconds", Swim.RecoverySeconds, 0.1f, 300.f);
 	Read("drowning", Swim.Drowning, 0.f, 2.f);
+	Read("drown_recovery", Swim.DrownRecovery, 0.f, 1.f);
 	Read("ledge_height", Swim.LedgeHeight, 0.f, 0.70f);
+	Swim.AutoExit = Config.read_if_exists<bool>(Classic ? "classic" : "actor", "auto_exit", Classic);
 	Swim.AirHud = Config.read_if_exists<bool>("actor", "air_hud", true);
 }
 
@@ -85,11 +95,28 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		return 0.f;
 	}
 	Forward.normalize();
-	const float Reach = Radius + 0.36f;
+	const float Reach = Radius + 0.40f;
 	auto& Space = Level().ObjectSpace;
 	collide::rq_result Hit{};
+	const auto Normal = [&Space](const collide::rq_result& Contact)
+	{
+		Fvector N(0.f, 0.f, 0.f);
+		const auto& Tris = Space.GetStaticTris();
+		if (Contact.element >= 0 && static_cast<size_t>(Contact.element) < Tris.size())
+		{
+			const auto& Tri = Tris[Contact.element];
+			const auto& V = Space.GetStaticVerts();
+			N.mknormal(V[Tri.verts[0]], V[Tri.verts[1]], V[Tri.verts[2]]);
+		}
+		return N;
+	};
 	Fvector Probe(Feet.x, Surface - 0.26f, Feet.z);
-	if (!Space.RayPick(Probe, Forward, Reach, collide::rqtStatic, Hit, this))
+	if (!Space.RayPick(Probe, Forward, Radius + 0.22f, collide::rqtStatic, Hit, this))
+	{
+		return 0.f;
+	}
+	const Fvector Wall = Normal(Hit);
+	if (std::abs(Wall.dotproduct(Forward)) < 0.65f || std::abs(Wall.y) > 0.55f)
 	{
 		return 0.f;
 	}
@@ -102,7 +129,8 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		return 0.f;
 	}
 	Probe.mad(Forward, Reach);
-	if (!Space.RayPick(Probe, Fvector(0.f, -1.f, 0.f), Swim.LedgeHeight + 0.23f, collide::rqtStatic, Hit, this))
+	if (!Space.RayPick(Probe, Fvector(0.f, -1.f, 0.f), Swim.LedgeHeight + 0.23f, collide::rqtStatic, Hit, this)
+		|| Normal(Hit).y < 0.71f)
 	{
 		return 0.f;
 	}
@@ -126,6 +154,24 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 	{
 		return 0.f;
 	}
+	// Avoid boosting into a doorway that is only clear on its centre line.
+	const Fvector Side(-Forward.z, 0.f, Forward.x);
+	for (float Offset : {-0.8f * Radius, 0.8f * Radius})
+	{
+		Fvector Margin;
+		Margin.mad(Feet, Side, Offset);
+		Margin.y = Top + 0.04f;
+		if (Space.RayPick(Margin, Forward, Reach + Radius * 0.6f, collide::rqtBoth, Hit, this))
+		{
+			return 0.f;
+		}
+		Margin.mad(Forward, Reach);
+		if (Space.RayPick(Margin, Fvector(0.f, 1.f, 0.f), Size.y + 0.18f, collide::rqtBoth, Hit, this) ||
+			!Space.RayPick(Margin, Fvector(0.f, -1.f, 0.f), 0.17f, collide::rqtStatic, Hit, this) || Normal(Hit).y < 0.71f)
+		{
+			return 0.f;
+		}
+	}
 	return Rise;
 }
 
@@ -140,6 +186,7 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 			ResetSwimControl();
 		}
 		Air = 1.f;
+		DrowningDebt = 0.f;
 		return false;
 	}
 	CPHMovementControl* Movement = character_physics_support()->movement();
@@ -157,7 +204,7 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 	Next.Tuning = Swim;
 	Next.HeadHeight = std::clamp(CameraHeight(), 0.3f, 4.f);
 	Next.BreathSeconds = Swim.BreathSeconds;
-	const Immersion Water = Inspect(Feet, Next.HeadHeight, WaterMode);
+	const Immersion Water = Inspect(Feet, Next.HeadHeight, WaterMode, Swim.Classic);
 #ifdef IXRAY_UNIT_TEST
 	if (WaterTest.Stage != WaterTestRun::Phase::Inactive)
 	{
@@ -166,6 +213,10 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 #endif
 	Next.Wet = Water.Fluid.Wet && (Water.HeadWet || ActorWater::Swimming(Water.Mode) ||
 		Water.Fluid.Damage > 0.f || Water.Fluid.Flow.square_magnitude() > EPS_S);
+	// Keep the physical clock running even on a dry bank when health needs
+	// more time to recover than the breath reserve. Inspect() alone decides
+	// actual immersion, this flag only wakes a sleeping character.
+	Next.Wet |= DrowningDebt > 0.f && Swim.DrownRecovery > 0.f && !GodMode();
 	const bool Ladder = Movement->Environment() == CPHMovementControl::peAtWall;
 	const bool InMotion = ActorWater::Swimming(Water.Mode) && !Ladder;
 	const bool CanSteer = InMotion && !IsTalking() && !IsCameraFocusInputLocked() && !SuicideNow && !DeathActionStarted &&
@@ -206,6 +257,10 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 		{
 			Next.Direction.y = 0.f;
 		}
+		else if (Swim.Classic && Next.Direction.y > 0.f)
+		{
+			Next.Direction.y *= 2.5f;
+		}
 		if (Next.Direction.square_magnitude() > 1.f)
 		{
 			Next.Direction.normalize();
@@ -220,9 +275,15 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 		Factor = std::clamp(Factor * (1.f - m_hit_slowmo), 0.15f, 1.f);
 		Next.Tuning.Speed *= Factor;
 		Next.Tuning.VerticalSpeed *= Factor;
-		if (Up && !Down && Forward > 0.f && !Water.HeadWet && LedgeCooldown <= 0.f && !Movement->PHCapture())
+		if ((Up || Swim.AutoExit) && !Down && Forward > 0.f && Next.Direction.y >= 0.f &&
+			!Water.HeadWet && LedgeCooldown <= 0.f && !Movement->PHCapture())
 		{
-			Next.LedgeRise = SwimLedgeRise(Feet, Water.Fluid.Surface, Next.Direction, Character->FootRadius());
+			Fvector Motion;
+			Character->GetVelocity(Motion);
+			if (Motion.y > -3.4f && Motion.x * Next.Direction.x + Motion.z * Next.Direction.z > -0.15f)
+			{
+				Next.LedgeRise = SwimLedgeRise(Feet, Water.Fluid.Surface, Next.Direction, Character->FootRadius());
+			}
 			LedgeCooldown = Next.LedgeRise > 0.f ? 0.85f : 0.08f;
 		}
 	}
@@ -239,9 +300,21 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 	HeadWet = Water.HeadWet;
 	if (!GodMode())
 	{
-		if (Result.HealthLoss > 0.f)
+		if (Result.HealthLoss + Result.DrowningLoss > 0.f)
 		{
-			conditions().ChangeHealth(-Result.HealthLoss);
+			conditions().ChangeHealth(-Result.HealthLoss - Result.DrowningLoss);
+		}
+		if (Swim.DrownRecovery > 0.f)
+		{
+			if (Result.DrowningLoss > 0.f)
+			{
+				DrowningDebt = std::min(1.f, DrowningDebt + Result.DrowningLoss);
+			}
+			else if (!HeadWet && DrowningDebt > 0.f && Result.BreathingTime > 0.f)
+			{
+				const float Amount = RecoverDrowning(DrowningDebt, 1.f - GetfHealth(), Result.BreathingTime, Swim.DrownRecovery);
+				conditions().ChangeHealth(Amount);
+			}
 		}
 		if (Result.Effort > 0.f && Swim.StaminaCost > 0.f)
 		{
@@ -260,7 +333,7 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 		}
 		if (!Ladder && Water.Fluid.Wet)
 		{
-			WadeScale = 1.f - Swim.WadingPenalty * std::clamp(Water.Depth / (Next.HeadHeight * 0.72f), 0.f, 1.f);
+			WadeScale = 1.f - Swim.WadingPenalty * std::clamp(Water.Depth / (Next.HeadHeight * (Swim.Classic ? 0.56f : 0.72f)), 0.f, 1.f);
 		}
 		return false;
 	}
@@ -356,14 +429,26 @@ void CActor::UpdateWaterTest(u32& Wish, float Dt, float HeadHeight, ActorWater::
 	}
 	if (Test.Stage == Phase::Entry)
 	{
+		if (Swim.Classic && ActorWater::Swimming(Mode))
+		{
+			Wish = mcJump;
+		}
 		Test.Stable = AtSurface && std::abs(Velocity.y) < 0.24f ? Test.Stable + Dt : 0.f;
 		if (Test.Stable >= 0.30f && Air >= 0.9f)
 		{
 			Test.InitialAir = Air;
 			Test.MinimumAir = Air;
-			Test.Stage = Phase::Dive;
+			Test.Stage = Swim.Classic && Swim.IdleSink > 0.f ? Phase::Drift : Phase::Dive;
 			Test.Stable = 0.f;
 			Test.NextLog = 0.f;
+		}
+	}
+	else if (Test.Stage == Phase::Drift)
+	{
+		if (Under && Mode == ActorWater::State::Diving && Depth > 0.05f && Velocity.y < 0.f)
+		{
+			Msg("~ [water_test] idle sink verified depth=%.3f vy=%.3f", Depth, Velocity.y);
+			Test.Stage = Phase::Dive;
 		}
 	}
 	else if (Test.Stage == Phase::Dive)
@@ -387,11 +472,12 @@ void CActor::UpdateWaterTest(u32& Wish, float Dt, float HeadHeight, ActorWater::
 		{
 			Test.Stage = Phase::Recover;
 			Test.NextLog = 0.f;
-			Wish = 0;
+			Wish = Swim.Classic ? mcJump : 0;
 		}
 	}
 	else if (Test.Stage == Phase::Recover)
 	{
+		Wish = Swim.Classic ? mcJump : 0;
 		Test.Stable = AtSurface && std::abs(Velocity.y) < 0.16f ? Test.Stable + Dt : 0.f;
 		if (Test.Stable >= 0.5f && Air > Test.MinimumAir + 0.005f)
 		{
@@ -407,6 +493,7 @@ namespace
 	struct ShoreRun
 	{
 		bool Active = false;
+		bool Ledge = false;
 		bool Returning = false;
 		bool EnteredShallow = false;
 		bool Swam = false;
@@ -426,9 +513,9 @@ namespace
 	}
 }
 
-bool StartWaterShoreTest(CActor& Player)
+bool StartWaterShoreTest(CActor& Player, bool Ledge)
 {
-	const Fvector Start(-14.f, 0.46f, 0.f);
+	const Fvector Start = Ledge ? Fvector(5.8f, -1.32f, 1.f) : Fvector(-14.f, 0.46f, 0.f);
 	if (!Autotest::Active() || !IsGameTypeSingle() || !Player.g_Alive() ||
 		xr_strcmp(*Level().name(), "water_lab") || !WaterPhysics::Enabled() ||
 		!Level().ObjectSpace.GetBoundingVolume().contains(Start) || psActorFlags.test(AF_NO_CLIP))
@@ -437,6 +524,7 @@ bool StartWaterShoreTest(CActor& Player)
 	}
 	auto& Run = ShoreScenario();
 	Run = {};
+	Run.Ledge = Ledge;
 	Run.Forward = get_action_dik(kFWD);
 	Run.Back = get_action_dik(kBACK);
 	if (Run.Forward < 0 || Run.Back < 0)
@@ -448,7 +536,7 @@ bool StartWaterShoreTest(CActor& Player)
 	Player.ForceTransform(Pose);
 	Player.SetActorDirection(PI_DIV_2);
 	Run.Active = true;
-	Msg("~ [water_shore] start=(-14,0.46,0) forward=%d back=%d", Run.Forward, Run.Back);
+	Msg("~ [%s] start=(%.2f,%.2f,%.2f) forward=%d back=%d", Ledge ? "water_ledge" : "water_shore", VPUSH(Start), Run.Forward, Run.Back);
 	return true;
 }
 
@@ -464,13 +552,17 @@ void StepWaterShoreTest(CActor& Player, u32& Wish, float Dt)
 	const int Mode = Player.WaterState();
 	if (Run.Time >= Run.NextReport || Mode != Run.LastState)
 	{
-		Msg("~ [water_shore] t=%.3f returning=%d state=%d feet=(%.3f,%.3f,%.3f) air=%.4f hp=%.4f",
-			Run.Time, int(Run.Returning), Mode, VPUSH(Position), Player.AirFraction(), Player.GetfHealth());
+		Msg("~ [%s] t=%.3f returning=%d state=%d feet=(%.3f,%.3f,%.3f) air=%.4f hp=%.4f",
+			Run.Ledge ? "water_ledge" : "water_shore", Run.Time, int(Run.Returning), Mode, VPUSH(Position), Player.AirFraction(), Player.GetfHealth());
 		Run.NextReport = Run.Time + 0.4f;
 		Run.LastState = Mode;
 	}
 	const bool Wading = Mode == 1 || Mode == 2;
-	if (!Run.Returning)
+	if (Run.Ledge)
+	{
+		Run.Swam |= Mode == 3 || Mode == 4;
+	}
+	else if (!Run.Returning)
 	{
 		Run.EnteredShallow |= Wading;
 		Run.Swam |= Run.EnteredShallow && (Mode == 3 || Mode == 4);
@@ -480,9 +572,12 @@ void StepWaterShoreTest(CActor& Player, u32& Wish, float Dt)
 	{
 		Run.LeftDeep |= Wading;
 	}
-	const bool Passed = Run.Returning && Run.LeftDeep && Position.x <= -13.f && Mode == 0;
-	const bool Failed = Run.Time > 30.f || !Player.g_Alive() || !_valid(Position) ||
-		Position.x < -15.f || Position.x > -2.f || std::abs(Position.z) > 2.f;
+	const bool Passed = Mode == 0 && (Run.Ledge
+		? (Run.Swam && Position.x >= 8.33f && std::abs(Position.y - 0.4f) < 0.035f)
+		: (Run.Returning && Run.LeftDeep && Position.x <= -13.f));
+	const bool Failed = !Player.g_Alive() || !_valid(Position) || (Run.Ledge
+		? (Run.Time > 8.f || Position.x > 11.6f || std::abs(Position.z - 1.f) > 0.4f)
+		: (Run.Time > 30.f || Position.x < -15.f || Position.x > -2.f || std::abs(Position.z) > 2.f));
 	const int Key = Run.Returning ? Run.Back : Run.Forward;
 	if (Run.Held >= 0 && (Key != Run.Held || Passed || Failed))
 	{
@@ -492,8 +587,8 @@ void StepWaterShoreTest(CActor& Player, u32& Wish, float Dt)
 	if (Failed || Passed)
 	{
 		Run.Active = false;
-		Msg("~ [water_shore] %s t=%.3f feet=(%.3f,%.3f,%.3f) shallow=%d swim=%d return_wade=%d dry=%d",
-			Passed && !Failed ? "PASS" : "FAIL", Run.Time, VPUSH(Position),
+		Msg("~ [%s] %s t=%.3f feet=(%.3f,%.3f,%.3f) shallow=%d swim=%d return_wade=%d dry=%d",
+			Run.Ledge ? "water_ledge" : "water_shore", Passed && !Failed ? "PASS" : "FAIL", Run.Time, VPUSH(Position),
 			int(Run.EnteredShallow), int(Run.Swam), int(Run.LeftDeep), int(Mode == 0));
 		Autotest::Complete(Passed && !Failed);
 		return;
@@ -501,7 +596,7 @@ void StepWaterShoreTest(CActor& Player, u32& Wish, float Dt)
 
 	// Settle on the bank, then feed the same binding handlers as keyboard input.
 	Player.SetActorDirection(PI_DIV_2);
-	if (Run.Time >= 0.4f)
+	if (Run.Ledge || Run.Time >= 0.4f)
 	{
 		if (Run.Held < 0)
 		{

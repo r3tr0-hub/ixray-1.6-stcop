@@ -44,7 +44,8 @@ virtual	void				Release		() override;
 virtual	void				RemoveConnection(IPhysicsShellHolder* O) override;
 
 protected:
-bool				m_free_chain;
+bool				m_free_chain = false;
+bool				m_water_carry = false;
 Fvector				m_global_pos;
 CPHCharacter		*m_character;
 CPhysicsElement*	m_taget_element;

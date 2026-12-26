@@ -633,6 +633,7 @@ void CWeaponMagazined::LoadSounds(const char* section)
 
 void CWeaponMagazined::FireStart()
 {
+	if (WaterBlocksFire()) return;
 	u8 CurrentState = GetState();
 	bool IsActor = ParentIsActor();
 	CObject* parent = H_Parent();
@@ -1388,6 +1389,13 @@ void CWeaponMagazined::UpdateCL			()
 			}break;
 		case eFire:			
 			{
+				if (WaterBlocksFire())
+				{
+					m_bFireSingleShot=false;
+					StopShooting();
+					if (ParentIsActor()) SwitchState(eIdle);
+					break;
+				}
 				if (m_bAmmoInChamber && !IsGrenadeMode())
 				{
 					state_FireChamber(dt);

@@ -1,6 +1,7 @@
 #pragma once
 #include "RenderAPI.h"
 #include "dx10ConstantBuffer.h"
+#include "../../Common/WaterView.h"
 
 struct alignas(16) CBFrame
 {
@@ -41,7 +42,10 @@ struct alignas(16) CBFrame
 	Fvector4 VehicleCabinMin[MaxVehicleCabins];
 	Fvector4 VehicleCabinMax[MaxVehicleCabins];
 	Fvector4 VehicleCabinCenter[MaxVehicleCabins]; // w: 1 for the vehicle the view is inside
+	WaterView::Effects Water;
 };
+
+static_assert(sizeof(WaterView::Effects) == 34 * 16, "See common_decl.hlsli water constants");
 
 struct alignas(16) CBView
 {

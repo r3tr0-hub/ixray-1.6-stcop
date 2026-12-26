@@ -3,3 +3,21 @@
 $spawn = "water_lab\player"
 $player = on
 script_binding = bind_water_lab.init
+
+; Original single-bone CoP visuals. No model or texture overrides.
+[wp_demo_raft]:physic_object
+$spawn = "water_lab\load platform"
+visual = dynamics\scene_objects\hospital\hospital_wooden_board_01.ogf
+water_displacement = 0.042
+water_drag = 3
+water_angular_drag = 3
+
+[wp_demo_load]:physic_object
+$spawn = "water_lab\removable ballast"
+visual = dynamics\box\box_metall_01.ogf
+water_displacement = 0.003
+water_carry = true
+
+[wp_demo_case]:wp_demo_load
+$spawn = "water_lab\sealed case"
+water_displacement = 0.022

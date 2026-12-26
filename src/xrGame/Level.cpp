@@ -10,6 +10,9 @@
 #include "ParticlesObject.h"
 #include "Level.h"
 #include "WaterMedia.h"
+#include "PhysicsShellHolder.h"
+#include "../xrPhysics/PhysicsShell.h"
+#include "../xrPhysics/WaterPhysics.h"
 #include "ScriptPlacement.h"
 #include "ShellManager.h"
 #include "../xrEngine/StatGraph.h"
@@ -897,6 +900,34 @@ void CLevel::OnFrame()
 	// Inherited update
 	inherited::OnFrame();
 	WaterMedia::Frame(*this);
+	// Wake only shells intersecting the swept surface. This runs outside
+	// ODE iteration so a previously sleeping object can enter the active list.
+	if (!IsParallel() && WaterPhysics::Enabled() && !Device.Paused())
+	{
+		WaterPhysics::MovingPlane Planes[4]{};
+		const u32 N=WaterPhysics::MovingPlanes(Planes,4);
+		for (u32 I=0; I<N; ++I)
+		{
+			const auto& P=Planes[I];
+			const float Last=m_waterLastValid[I]?m_waterLastY[I]:P.BaseY;
+			m_waterLastY[I]=P.Surface;
+			m_waterLastValid[I]=true;
+			if (Last==P.Surface) continue;
+			const Fvector C{(P.MinX+P.MaxX)*.5f,(Last+P.Surface)*.5f,(P.MinZ+P.MaxZ)*.5f};
+			const Fvector R{(P.MaxX-P.MinX)*.5f,std::abs(Last-P.Surface)*.5f+.15f,(P.MaxZ-P.MinZ)*.5f};
+			xr_vector<ISpatialShared> Candidates;
+			g_SpatialSpace->q_box(Candidates,0,ESPATIAL_TYPE::PHYSIC_SHELL_HOLDER|ESPATIAL_TYPE::COLLIDEABLE,C,R);
+			for (auto& S : Candidates)
+			{
+				auto* O=S->dcast_CObject();
+				if (!O || O->getDestroy()) continue;
+				auto* Holder=O->cast_game_object() ? O->cast_game_object()->cast_physics_shell_holder() : nullptr;
+				if (Holder && Holder->PPhysicsShell() && !Holder->PPhysicsShell()->isEnabled())
+					Holder->PPhysicsShell()->Enable();
+			}
+		}
+	}
+
 #ifdef IXRAY_TRACE
 	CarTrace.Publish(*this);
 #endif

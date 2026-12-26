@@ -18,7 +18,10 @@ MATERIALS = {
     "ladder": ("default", r"def_shaders\def_kolizion_lm", r"materials\fake_ladders", r"mtl\mtl_rusted_01", 0),
     "pool": (r"effects\water", r"def_shaders\def_vertex_ghost_no_shadow", r"materials\water", r"water\water_water", 1),
 }
-PROPS = ["box/box_wood_01", "fence/wooden_board_01_2m", "balon/bochka_close_1", "box/box_metall_01"]
+PROPS = ["box/box_wood_01", "fence/wooden_board_01_2m", "balon/bochka_close_1", "box/box_metall_01",
+         "scene_objects/hospital/hospital_wooden_board_01"]
+LIFT_ID = 82
+LIFT = (1.25, 0.45)
 
 
 def pack(fmt, *args):
@@ -269,15 +272,20 @@ def water_part(volumes, stress):
         cz = sum(p[1] for p in points) / len(points)
         body = chunk(0xf906, pack("I", 0)) + chunk(0xf907, zstr(f"lab_water_{uid:03d}"))
         body += chunk(0xf903, pack("9f", cx, surface, cz, 0, 0, 0, 1, surface-bottom, 1))
-        data = pack("IIi7fIII", 1, uid, priority, *row[4:14])
+        data = pack("IIi7fIII", 2 if uid == LIFT_ID else 1, uid, priority, *row[4:14])
         data += b"".join(pack("2f", x-cx, z-cz) for x,z in points)
         data += b"\0" + (zstr("water_lab_skin") + zstr("skin") + zstr("pool") if row[4] else bytes(3))
+        if uid == LIFT_ID:
+            data += pack("ff", *LIFT)
         body += chunk(0x5741, data)
         bodies.append(chunk(i, chunk(0x7703, pack("I",20)) + chunk(0x7777,body)))
     # Kind, X, Y, Z, pitch (rad), mass (kg). The OGF skeleton defines barrel mass.
     props = [(0,-14,.46,-7,0,1), (1,-14,.42,-8.4,0,1),
              (2,3,1,.4,0,250), (3,4,1,9,math.pi/2,4.5),
-             (4,4.5,1,-1.7,0,75), (5,4,1,.6,0,110), (5,5,1,.6,0,46.5)]
+             (4,4.5,1,-1.7,0,75), (5,4,1,.6,0,110), (5,5,1,.6,0,46.5),
+             # Stock board laid flat, a removable load and a sealed case.
+             # Avoid the current, path from shore, gallery and second basin.
+             (6,-6.18,.03,9.17,math.pi/2,10), (7,-7,.16,8,0,15), (8,-8.7,.32,8,0,15)]
     for i in range(stress):
         props.append((2,-4.5+(i%6)*1.2, .8+(i//60)*1.4,-2+(i//6%10)*1.3,0,250))
     seeds = pack("II",1,len(props)) + b"".join(pack("I5f",*p) for p in props)
@@ -478,10 +486,12 @@ def main():
     part.write_bytes(water_part(volumes,args.stress))
     sections = dict(chunks(dict(chunks(part.read_bytes()))[0x8014]))
     assert len(list(chunks(sections[3]))) == len(volumes)
-    assert len(sections[0x5742]) == 8+24*(7+args.stress)
-    records = "".join(" ".join(f"{n:.8g}" for n in row)+"\n" for row in volumes)
+    assert len(sections[0x5742]) == 8+24*(10+args.stress)
+    assert volumes[-1][0] == LIFT_ID and volumes[-1][3] == 1.3
+    records = "".join(" ".join(f"{n:.8g}" for n in row)
+                      + (" lift %g %g" % LIFT if row[0] == LIFT_ID else "") + "\n" for row in volumes)
     write_text(runtime/"level.water","IXWATER 1\n"+records)
-    print(len(volumes),"volumes,",5+args.stress,"physical objects")
+    print(len(volumes),"volumes,",8+args.stress,"physical objects")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,11 @@
 #include "Level.h"
 #include "ScriptPlacement.h"
 #include "WaterMedia.h"
+#ifdef IXRAY_UNIT_TEST
+#include "../xrEngine/Autotest.h"
+#include "WeaponAmmo.h"
+#include "Level_Bullet_Manager.h"
+#endif
 #include "../xrPhysics/WaterPhysics.h"
 #include "Actor.h"
 #include "script_game_object.h"
@@ -1888,6 +1893,31 @@ void CLevel::script_register(lua_State *L)
 	module(L,"level")
 	[
 		def("water_enabled", &WaterPhysics::Enabled),
+#ifdef IXRAY_UNIT_TEST
+		def("water_lab_shot", +[]() {
+			if (!Autotest::Active() || !g_actor || !WaterPhysics::Enabled() || xr_strcmp(Level().name().c_str(),"water_lab")) return false;
+			CCartridge Test;
+			Test.Load("ammo_9x18_fmj",0);
+			const Fvector Direction=Fvector(0.65f,-1.f,0.f).normalize_safe();
+			Level().BulletManager().AddBullet(Fvector(13.5f,2.4f,5.f),Direction,180.f,0.f,0.f,g_actor->ID(),g_actor->ID(),
+				ALife::eHitTypeFireWound,12.f,Test,0.f,false);
+			return true;
+		}),
+#endif
+		def("water_set_surface", &WaterPhysics::SetSurface),
+		def("water_get_surface", +[](u32 Id) {
+			WaterPhysics::MovingPlane List[4]{};
+			const u32 N=WaterPhysics::MovingPlanes(List,4);
+			for (u32 I=0; I<N; ++I) if (List[I].Id==Id) return List[I].Surface;
+			return -100001.f;
+		}),
+		def("water_trace_length", +[](const Fvector& A, const Fvector& B) {
+			WaterPhysics::WetSpan S[32]{};
+			const u32 N=WaterPhysics::Trace(A,B,S,32);
+			float Total=0.f;
+			for (u32 I=0; I<N; ++I) Total+=S[I].To-S[I].From;
+			return Total*A.distance_to(B);
+		}),
 		def("water_at", +[](const Fvector& P) { return WaterPhysics::Query(P).Wet; }),
 		def("water_id", +[](const Fvector& P) { return WaterPhysics::Query(P).Id; }),
 		def("water_surface", +[](const Fvector& P) { return WaterPhysics::Query(P).Surface; }),

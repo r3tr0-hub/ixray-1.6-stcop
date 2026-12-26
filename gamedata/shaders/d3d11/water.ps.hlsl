@@ -1,6 +1,7 @@
 #include "common.hlsli"
 #include "reflections.hlsli"
 #include "shadow.hlsli"
+#include "water_surface.hlsli"
 
 struct vf
 {
@@ -40,7 +41,7 @@ void main(vf I, float4 pos2d : SV_POSITION, bool frontFace : SV_IsFrontFace, out
 	O = (IXRayForward)0;
 	// Keep the stock front face. A back face is visible only to a camera in
 	// liquid and only at that liquid's surface, within the wave displacement.
-	if (!frontFace && (water_intensity.w <= 0.0f || abs(I.v2point.y - water_intensity.w) > 0.35f))
+	if (!frontFace && !WaterMatchesEye(I.v2point))
 		discard;
 	float4 base = s_base.Sample(smp_base, I.tbase);
 	
@@ -64,7 +65,8 @@ void main(vf I, float4 pos2d : SV_POSITION, bool frontFace : SV_IsFrontFace, out
 	float3 Navg = n0 + n1 - 1.0f;
 	Navg.z = abs(Navg.z);
 
-    float3 Nw = normalize(mul(float3x3(I.M1, I.M2, I.M3), Navg).xyz);
+	float3 wake = WaterDisturbance(I.pos);
+	float3 Nw = normalize(mul(float3x3(I.M1, I.M2, I.M3), Navg).xyz + float3(wake.x, 0.f, wake.y));
 	
 	float3 envd0 = env_s0.SampleLevel(smp_rtlinear, Nw, 0).xyz;
 	float3 envd1 = env_s1.SampleLevel(smp_rtlinear, Nw, 0).xyz;
@@ -76,13 +78,17 @@ void main(vf I, float4 pos2d : SV_POSITION, bool frontFace : SV_IsFrontFace, out
 	float3 v2point = normalize(I.v2point);
 	if (!frontFace)
 	{
-		// Looking up, only the cone around the surface normal transmits sky.
-		float facing = saturate(abs(dot(Nw, v2point)));
-		float window = smoothstep(0.625f, 0.705f, facing);
-		float3 tint = fog_color.rgb * (0.90f + 0.23f * Navg.x + 0.13f * Navg.y);
+		// Approximate the critical angle of the water-air interface. Inside
+		// the cone the separately refracted opaque scene remains visible.
+		float3 up = normalize(float3(Nw.xz * 0.38f, 1.f).xzy);
+		float facing = saturate(dot(up, v2point));
+		float window = smoothstep(0.64f, 0.70f, facing);
+		float path = length(I.v2point);
+		float transmission = window * exp(-lerp(0.068f, 0.20f, water_control.w) * path);
+		float3 tint = fog_color.rgb * (0.91f + 0.21f * Navg.x + 0.17f * Navg.y);
 		float3 light = max(L_sky_color.rgb, float3(0.04f, 0.05f, 0.055f));
-		float transmission = exp(-0.055f * length(I.v2point));
-		O.Color = float4(GammaToLinear(tint + light * (0.16f + 0.6f * window) * transmission), 0.97f - 0.32f * window * transmission);
+		float3 veil = tint + light * (0.11f + 0.28f * window) + 0.3f * wake.z;
+		O.Color = float4(GammaToLinear(veil), 0.98f - 0.81f * transmission * (1.f - wake.z));
 #ifdef ALLOW_WBOIT_TRANSPARENCY
 		WboitBufferPack(O, I.tctexgen);
 #endif
@@ -218,6 +224,8 @@ void main(vf I, float4 pos2d : SV_POSITION, bool frontFace : SV_IsFrontFace, out
 	alpha = max(alpha, leaves.w * fLeavesFactor);
 #endif
 	
+	final = lerp(final, max(color * 0.70f, 0.18f), wake.z);
+	alpha = lerp(alpha, 0.90f, wake.z);
 	float fog_fade = calc_fogging(I.pos.xyz);
 	
 	O.Color.xyz = lerp(final, fog_color.xyz, fog_fade);

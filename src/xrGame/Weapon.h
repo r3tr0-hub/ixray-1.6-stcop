@@ -653,6 +653,7 @@ protected:
 	u32 FakeReload();
 
 public:
+	bool WaterBlocksFire();
 	virtual bool IsGrenadeMode() const { return false; }
 	virtual void ForceUpdateHUD();
 

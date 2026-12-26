@@ -695,7 +695,7 @@ public:
 private:
 	struct WaterTestRun
 	{
-		enum class Phase { Inactive, Entry, Dive, Ascend, Recover };
+		enum class Phase { Inactive, Entry, Drift, Dive, Ascend, Recover };
 		Phase Stage = Phase::Inactive;
 		float Surface = 0.f;
 		float Elapsed = 0.f;
@@ -718,6 +718,7 @@ private:
 	ActorWater::Parameters Swim;
 	ActorWater::State WaterMode = ActorWater::State::Dry;
 	float Air = 1.f;
+	float DrowningDebt = 0.f;
 	float WadeScale = 1.f;
 	float LedgeCooldown = 0.f;
 	bool HeadWet = false;

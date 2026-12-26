@@ -1,6 +1,7 @@
 #include "common.hlsli"
 #include "shared\waterconfig.hlsli"
 #include "shared\watermove.hlsli"
+#include "water_surface.hlsli"
 
 struct v_vert
 {
@@ -29,6 +30,7 @@ struct vf
 
 void water_main(float4 P, float3 N, float3x3 NormalToWorld, float4 Color, float Hemi, out vf o)
 {
+    P.y += WaterPlaneOffset(P.xyz);
     P = watermove(P);
 
     o.pos = P.xyz;

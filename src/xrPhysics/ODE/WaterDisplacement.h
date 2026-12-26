@@ -43,6 +43,22 @@ struct Shape
 	float Volume = 0.f;
 	float Radius = 0.f;
 
+	// Vertical projection of a convex collision primitive on the water plane.
+	float Footprint() const
+	{
+		constexpr float PiValue = 3.14159265359f;
+		if (Type == Geometry::Sphere)
+			return PiValue * Half[0] * Half[0];
+		if (Type == Geometry::Cylinder)
+		{
+			const float Cosine = std::min(1.f, std::abs(Axis[1].Y));
+			return PiValue * Half[0] * Half[0] * Cosine +
+				4.f * Half[0] * Half[1] * std::sqrt(1.f - Cosine * Cosine);
+		}
+		return 4.f * (Half[1] * Half[2] * std::abs(Axis[0].Y) +
+			Half[0] * Half[2] * std::abs(Axis[1].Y) + Half[0] * Half[1] * std::abs(Axis[2].Y));
+	}
+
 	bool Prepare()
 	{
 		constexpr float PiValue = 3.14159265359f;
@@ -249,6 +265,8 @@ struct Immersion
 	Vector Moment;
 	Vector MassMoment;
 	Vector FlowMoment;
+	Vector ResistanceMoment;
+	Vector FlowCouple;
 	Vector Contact;
 	float Dominant{};
 	unsigned Probes{};
@@ -290,6 +308,8 @@ struct Immersion
 					Drag += Resistance;
 					AngularDrag += std::max(0.f, Angular) * Mass;
 					FlowMoment = FlowMoment + Flow * Resistance;
+					ResistanceMoment = ResistanceMoment + Point * Resistance;
+					FlowCouple = FlowCouple + Point.Cross(Flow) * Resistance;
 					if (Part > Dominant)
 					{
 						Contact = {Mid.X, Point.Y, Mid.Z};
@@ -313,6 +333,7 @@ struct Response
 	Vector Center;
 	Vector Drag;
 	Vector Flow;
+	Vector CurrentTorque;
 	float Lift{};
 	float AngularRate{};
 	float Fraction{};
@@ -343,10 +364,54 @@ inline Response Solve(const Immersion& State, const Properties& Options, float V
 	const float Drag = State.Drag * Scale * Options.Drag * (1.f + 0.15f * std::sqrt(Relative.LengthSquared()));
 	Out.Drag = Relative * (Mass * Damping(Drag, Step));
 	Out.AngularRate = Damping(State.AngularDrag * Scale * Options.AngularDrag, Step);
-	if (!Out.Center.Finite() || !Out.Drag.Finite() || !ValidFloat(Out.AngularRate) || !ValidFloat(Out.Lift))
+	// Only the nonuniform part of the current can produce this torque.
+	// Subtract its uniform component in the same local space used by the rods.
+	Out.CurrentTorque = (State.FlowCouple - State.ResistanceMoment.Cross(Out.Flow)) *
+		(VolumeScale * Options.Drag / (1.f + Drag * Step));
+	if (!Out.Center.Finite() || !Out.Drag.Finite() || !Out.CurrentTorque.Finite() || !ValidFloat(Out.AngularRate) || !ValidFloat(Out.Lift))
 	{
 		return {};
 	}
 	return Out;
+}
+
+// Model the brief extra pressure on first crossing. Drag is limited by the
+// remaining normal speed after continuous drag so neither can reverse it.
+inline float Entry(Response& Result, Vector Velocity, float Area, float Density, float Mass,
+				   float Step, float DragScale, bool NewContact)
+{
+	const Vector Relative = Velocity - Result.Flow;
+	if (!(Area > 0.f && Mass > 0.f && Density > 0.f && Step > 0.f) || !Relative.Finite())
+		return 1.f;
+	const float Normal = std::abs(Relative.Y);
+	const float Speed = std::sqrt(Relative.LengthSquared());
+	if (NewContact && Relative.Y < -0.5f && DragScale > 0.f)
+	{
+		const float Pressure = 0.5f * Density * Area * Normal * DragScale;
+		const float Share = std::min(0.65f, Pressure * Step / (Mass + Pressure * Step));
+		const float Remaining = std::max(0.f, Mass * Normal / Step - Result.Drag.Y);
+		if (ValidFloat(Share) && ValidFloat(Remaining))
+			Result.Drag.Y += Remaining * Share;
+	}
+	// Weak grazing splashes turn into short ripples. Compress the dynamic
+	// range of A * v_normal^2 * mass before passing it on to visual effects.
+	const float Incidence = Normal / std::max(0.1f, Speed);
+	const float Energy = std::min(10000.f, Area * Normal * Normal * Mass);
+	return std::clamp(0.32f + Incidence * 0.24f + 0.18f * std::sqrt(std::sqrt(Energy)), 0.32f, 2.4f);
+}
+
+// Implicit critically damped spring, acceleration in m/s^2. The prop remains
+// an ordinary dynamic body with gravity, solid contacts and water forces.
+inline Vector CarryAcceleration(Vector Error, Vector Velocity, float Gravity, float Step)
+{
+	if (!Error.Finite() || !Velocity.Finite() || !(Step > 0.f && Gravity > 0.f))
+		return {};
+	constexpr float K = 380.f, D = 39.f;
+	const Vector Acceleration = (Error * K - Velocity * (D + K * Step)) * (1.f / (1.f + D * Step + K * Step * Step))
+		+ Vector{0.f, Gravity, 0.f};
+	const float Speed2 = Acceleration.LengthSquared();
+	if (!ValidFloat(Speed2))
+		return {};
+	return Speed2 > 10000.f ? Acceleration * (100.f / std::sqrt(Speed2)) : Acceleration;
 }
 } // namespace WaterDisplacement

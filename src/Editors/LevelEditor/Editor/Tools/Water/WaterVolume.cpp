@@ -4,7 +4,7 @@
 namespace WaterEditor
 {
 constexpr u32 VolumeChunk = 0x5741;
-constexpr u32 VolumeVersion = 1;
+constexpr u32 VolumeVersion = 2;
 
 static Fvector At(WaterVolumes::Point P, float Y)
 {
@@ -219,6 +219,9 @@ void CWaterVolume::FillProp(const char* Prefix, PropItemVec& Items)
 	PHelper().CreateFloat(Items, PrepareKey(Prefix, "Water\\Damage per second"), &Local.Damage, 0, 1000, 0.001f, 4);
 	PHelper().CreateNumeric(Items, PrepareKey(Prefix, "Water\\Visual profile"), &Local.VisualProfile, 0u, 255u);
 	PHelper().CreateNumeric(Items, PrepareKey(Prefix, "Water\\Sound profile"), &Local.SoundProfile, 0u, 255u);
+	PHelper().CreateFloat(Items, PrepareKey(Prefix, "Water\\Motion\\Downward range (m, 0 = fixed)"), &Local.Travel, 0, 1000, 0.05f, 3);
+	PHelper().CreateFloat(Items, PrepareKey(Prefix, "Water\\Motion\\Speed (m per second)"), &Local.Rate, 0.001f, 20, 0.05f, 3);
+	PHelper().CreateCaption(Items, PrepareKey(Prefix, "Water\\Motion\\Limits"), "Isolated axis-aligned rectangle. Author the highest surface.");
 	PHelper().CreateCaption(Items, PrepareKey(Prefix, "Water\\Surface object"), SourceObject.size() ? *SourceObject : "Not bound");
 	if (!SourceObject.size())
 	{
@@ -256,6 +259,8 @@ void CWaterVolume::SaveStream(IWriter& Output)
 	Output.w_stringZ(SourceObject);
 	Output.w_stringZ(SourceMesh);
 	Output.w_stringZ(SourceSurface);
+	Output.w_float(Local.Travel);
+	Output.w_float(Local.Rate);
 	Output.close_chunk();
 }
 
@@ -266,10 +271,12 @@ bool CWaterVolume::LoadStream(IReader& Input)
 		return false;
 	}
 	const u32 Length = Input.find_chunk(WaterEditor::VolumeChunk);
-	if (Length < 56 || Length > Input.elapsed() || Input.r_u32() != WaterEditor::VolumeVersion)
+	if (Length < 56 || Length > Input.elapsed())
 	{
 		return false;
 	}
+	const u32 Version = Input.r_u32();
+	if (Version < 1 || Version > WaterEditor::VolumeVersion) return false;
 	Local.Id = Input.r_u32();
 	Local.Priority = Input.r_s32();
 	Local.Density = Input.r_float();
@@ -307,6 +314,15 @@ bool CWaterVolume::LoadStream(IReader& Input)
 		size_t Bytes = size_t(Zero - Text) + 1;
 		Input.r_stringZ(*Name);
 		Left -= Bytes;
+	}
+	Local.Travel = 0.f;
+	Local.Rate = 0.45f;
+	if (Version >= 2)
+	{
+		if (Left != 8) return false;
+		Local.Travel = Input.r_float();
+		Local.Rate = Input.r_float();
+		Left -= 8;
 	}
 	UpdateTransform(true);
 	return Left == 0;

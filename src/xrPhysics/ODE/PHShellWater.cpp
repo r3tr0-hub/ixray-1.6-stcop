@@ -136,7 +136,7 @@ void ShellState::Transition(bool NowWet, float Step)
 		Wet = NowWet;
 		if (Cooldown == 0.f && LastSpeed > 0.2f)
 		{
-			WaterPhysics::BodyEvent(LastSurface, LastSpeed, LastVolume, NowWet);
+			WaterPhysics::BodyEvent(LastSurface, LastSpeed, LastVolume, NowWet, LastImpact);
 			Cooldown = 0.18f;
 		}
 	}
@@ -178,7 +178,14 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 			CODEGeom* Actual = Element->geometry(I);
 			if (Actual && GetShape(*Actual, Origin, Form))
 			{
+				const float Before = Entry.State.Volume;
+				const float Submerged = Entry.State.Wet;
 				Integrate(Cache, Entry.State, Form, Origin);
+				if (Entry.State.Wet > Submerged)
+				{
+					const float Unique = std::clamp((Entry.State.Volume - Before) / Form.Volume, 0.f, 1.f);
+					Entry.Footprint += Form.Footprint() * Unique;
+				}
 			}
 		}
 		Volume += Entry.State.Volume;
@@ -186,6 +193,9 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 	}
 	const float Scale = Cache.Options.Displacement > 0.f && Volume > 0.f ? Cache.Options.Displacement / Volume : 1.f;
 	const float Gravity = inl_ph_world().Gravity();
+	const float Threshold = Cache.Wet ? 0.00005f : 0.0005f;
+	const bool NowWet = Volume > 0.f && Wet > Threshold * Volume;
+	const bool Entering = !Cache.Wet && NowWet && Cache.Cooldown <= 0.f;
 	float Peak = -1.f;
 	float SurfaceSpeed = 0.f;
 	for (const ElementSample& Entry : Cache.Bodies)
@@ -198,7 +208,9 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 		}
 		const float Mass = Body->mass.mass;
 		const Vector Velocity = FromODE(dBodyGetLinearVel(Body));
-		const Response Result = Solve(State, Cache.Options, Scale, Mass, Velocity, Gravity, Step);
+		Response Result = Solve(State, Cache.Options, Scale, Mass, Velocity, Gravity, Step);
+		const float Impact = WaterDisplacement::Entry(Result, Velocity, Entry.Footprint, State.DisplacedMass / State.Wet,
+			Mass, Step, Cache.Options.Drag, Entering);
 		if (!Apply(Body, Result, Origin, Step))
 		{
 			continue;
@@ -217,6 +229,7 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 		{
 			Peak = Speed;
 			Cache.LastSpeed = Speed;
+			Cache.LastImpact = Impact;
 			Cache.LastVolume = Volume * Scale;
 			Cache.LastSurface = ToEngine(Origin + State.Contact);
 			const auto Medium = WaterPhysics::Query(Cache.LastSurface);
@@ -231,8 +244,7 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 			}
 		}
 	}
-	const float Threshold = Cache.Wet ? 0.00005f : 0.0005f;
-	Cache.Transition(Volume > 0.f && Wet > Threshold * Volume, Step);
+	Cache.Transition(NowWet, Step);
 	if (Cache.Wet && Cache.Cooldown == 0.f && Cache.WakeCooldown == 0.f && SurfaceSpeed > 0.25f)
 	{
 		WaterPhysics::BodyWake(Cache.LastSurface, SurfaceSpeed, Cache.LastVolume);

@@ -4,6 +4,7 @@
 #include "Physics.h"
 #include "ExtendedGeom.h"
 #include "PHCapture.h"
+#include "../WaterPhysics.h"
 #include "PHElement.h"
 #include "../../Include/xrRender/Kinematics.h"
 #include "IPhysicsShellHolder.h"
@@ -154,6 +155,35 @@ CPHCapture::CPHCapture(CPHCharacter* a_character, IPhysicsShellHolder* a_taget_o
 	m_camera_angular_velocity(Fvector().set(0, 0, 0))
 {
 
+	// A deliberately opt-in one-body prop can be carried without requiring
+	// matching pickup bones in the actor and prop skeletons. Keep every other
+	// capture on the original code path, including dragging NPCs.
+	if (a_taget_element == BI_NONE && a_character && a_character->b_exist && a_character->PhysicsRefObject() &&
+		a_character->PhysicsRefObject()->IsActor() && a_taget_object && !a_taget_object->IsInventoryItem() &&
+		WaterPhysics::Enabled() && a_taget_object->ObjectNameSect() &&
+		pSettings->read_if_exists<bool>(a_taget_object->ObjectNameSect(), "water_carry", false))
+	{
+		auto* Shell = a_taget_object->ObjectPPhysicsShell();
+		if (!Shell || !Shell->isActive() || Shell->get_ElementsNumber() != 1)
+			return;
+		auto* Body = static_cast<CPHElement*>(Shell->get_ElementByStoreOrder(0));
+		if (!Body || !Body->CanDisplaceWater() || !(Body->getMass() > 0.f && Body->getMass() <= 35.f))
+			return;
+		Fvector Center;
+		Body->GetGlobalPositionDynamic(&Center);
+		if (!_valid(Center) || Center.distance_to_sqr(Device.vCameraPosition) > 2.5f * 2.5f)
+			return;
+		m_taget_element = Body;
+		m_water_carry = true;
+		m_island.Init();
+		Body->Enable();
+		m_character->PhysicsRefObject()->HideAllWeapons(true);
+		m_character->SetObjectContactCallback(object_contactCallbackFun);
+		CPHUpdateObject::Activate();
+		e_state = cstCaptured;
+		Msg("* Water: carrying %s (%.2f kg)", a_taget_object->ObjectNameSect(), Body->getMass());
+		return;
+	}
 	if (!can_capture(a_character, a_taget_object, a_taget_element))
 		return;
 	VERIFY(m_taget_object);
@@ -369,7 +399,9 @@ void CPHCapture::Release()
 
 	CPHElement* elem = static_cast<CPHElement*>(m_taget_element);
 
-	if (elem && elem->get_body() && m_taget_object && !m_taget_object->ObjectGetDestroy() &&
+	if (m_water_carry)
+		Msg("* Water: released carried object");
+	if (!m_water_carry && elem && elem->get_body() && m_taget_object && !m_taget_object->ObjectGetDestroy() &&
 		m_taget_object->ObjectPPhysicsShell() && m_taget_object->ObjectPPhysicsShell()->isActive())
 	{
 		elem->set_DynamicLimits();

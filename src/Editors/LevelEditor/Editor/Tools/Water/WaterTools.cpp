@@ -224,7 +224,8 @@ bool ESceneWaterTool::LoadStream(IReader& Input)
 		return false;
 	}
 	constexpr const char* Visuals[] = {
-		"dynamics\\box\\box_wood_01", "dynamics\\fence\\wooden_board_01_2m", "dynamics\\balon\\bochka_close_1", "dynamics\\box\\box_metall_01"
+		"dynamics\\box\\box_wood_01", "dynamics\\fence\\wooden_board_01_2m", "dynamics\\balon\\bochka_close_1", "dynamics\\box\\box_metall_01",
+		"dynamics\\scene_objects\\hospital\\hospital_wooden_board_01", "dynamics\\box\\box_metall_01", "dynamics\\box\\box_metall_01"
 	};
 	xr_vector<xr_unique_ptr<CSpawnPoint>> Objects;
 	for (u32 I = 0; I < Count; ++I)
@@ -241,8 +242,10 @@ bool ESceneWaterTool::LoadStream(IReader& Input)
 		{
 			return false;
 		}
-		const char* Section = Kind == 0 ? "water_lab_actor" : Kind == 1 ? "graph_point"
-															  : "physic_object";
+		constexpr const char* Sections[] = {"water_lab_actor", "graph_point", "physic_object", "physic_object", "physic_object",
+										   "physic_object", "wp_demo_raft", "wp_demo_load", "wp_demo_case"};
+		static_assert(std::size(Sections) == std::size(Visuals) + 2);
+		const char* Section = Sections[Kind];
 		string64 Name;
 		xr_sprintf(Name, "water_lab_%s_%03u", Kind == 0 ? "actor" : Section, I);
 		auto Spawn = xr_make_unique<CSpawnPoint>(nullptr, Name);
@@ -262,7 +265,7 @@ bool ESceneWaterTool::LoadStream(IReader& Input)
 				return false;
 			}
 			Body->visual()->visual_name = Visuals[Kind - 2];
-			Body->type = Kind == 4 ? epotSkeleton : epotBox;
+			Body->type = (Kind == 4 || Kind >= 6) ? epotSkeleton : epotBox;
 			Body->mass = Mass;
 			Body->_flags.set(CSE_PHSkeleton::flActive, true);
 		}

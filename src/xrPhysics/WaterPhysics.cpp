@@ -3,6 +3,8 @@
 #include "IPHWorld.h"
 #include "../Common/WaterIndex.h"
 #include <atomic>
+#include <shared_mutex>
+#include <mutex>
 
 namespace WaterPhysics
 {
@@ -10,6 +12,17 @@ namespace WaterPhysics
 	{
 	public:
 		WaterVolumes::Index Index;
+		MovingPlane Planes[4]{};
+		double Height[4]{}; // Accumulate sub-ULP motion high above the level origin.
+		u32 Slot[4]{}, Count = 0;
+		std::shared_mutex Motion;
+		std::atomic_bool Advancing{false};
+		auto Snapshot()
+		{
+			std::shared_lock<std::shared_mutex> Hold(Motion, std::defer_lock);
+			if (Count) Hold.lock();
+			return Hold;
+		}
 		xrCriticalSection Lock;
 		xr_vector<Event> Events;
 		xr_vector<Body> Bodies;
@@ -69,6 +82,21 @@ namespace WaterPhysics
 			return;
 		}
 		Data->Index.Build();
+		// The BVH encloses the highest possible level and stays immutable.
+		for (u32 I=0; I<Data->Index.Volumes.size(); ++I)
+		{
+			const auto& V=Data->Index.Volumes[I];
+			if (V.Travel<=0.f) continue;
+			Data->Slot[Data->Count]=I;
+			Data->Height[Data->Count]=V.Surface;
+			auto& P=Data->Planes[Data->Count++];
+			P={100001.f,100001.f,-100001.f,-100001.f,V.Surface,V.Surface,V.Surface,V.Rate,V.Id};
+			for (auto A : V.Points)
+			{
+				P.MinX=std::min(P.MinX,A.X); P.MaxX=std::max(P.MaxX,A.X);
+				P.MinZ=std::min(P.MinZ,A.Z); P.MaxZ=std::max(P.MaxZ,A.Z);
+			}
+		}
 		Owner->WaterData = Data;
 		Msg("* Water: loaded %u volumes from %s", u32(Data->Index.Volumes.size()), Relative.c_str());
 	}
@@ -76,6 +104,75 @@ namespace WaterPhysics
 	bool Enabled()
 	{
 		return Current() != nullptr;
+	}
+
+	u32 MovingPlanes(MovingPlane* Output, u32 Capacity)
+	{
+		auto* W=Current();
+		if (!Output || !W || !W->Count) return 0;
+		auto Hold=W->Snapshot();
+		const u32 N=std::min(W->Count,Capacity);
+		std::copy_n(W->Planes,N,Output);
+		return N;
+	}
+
+	static bool Move(u32 Id, float Surface, float Target, float Rate, bool Restore)
+	{
+		auto* W=Current();
+		if (!W || !W->Count || !WaterVolumes::Finite(Target) || !WaterVolumes::Finite(Surface) ||
+			!(Rate==0.f || WaterVolumes::InRange(Rate,0.001f,20.f))) return false;
+		std::unique_lock Hold(W->Motion);
+		for (u32 I=0; I<W->Count; ++I)
+		{
+			auto& P=W->Planes[I];
+			if (P.Id!=Id) continue;
+			auto& V=W->Index.Volumes[W->Slot[I]];
+			if (!WaterVolumes::InRange(Target,P.BaseY-V.Travel,P.BaseY) ||
+				(Restore && !WaterVolumes::InRange(Surface,P.BaseY-V.Travel,P.BaseY))) return false;
+			P.Target=Target;
+			P.Rate=Rate>0 ? Rate : V.Rate;
+			if (Restore) W->Height[I]=V.Surface=P.Surface=Surface;
+			W->Advancing.store(true);
+			return true;
+		}
+		return false;
+	}
+	bool SetSurface(u32 Id, float Target, float Rate) { return Move(Id,0.f,Target,Rate,false); }
+	bool RestoreMotion(u32 Id, float Surface, float Target, float Rate) { return Move(Id,Surface,Target,Rate,true); }
+
+	void StepMotion(float Seconds)
+	{
+		auto* W=Current();
+		if (!W || !W->Advancing.load() || !WaterVolumes::InRange(Seconds,0.000001f,1.f)) return;
+		std::unique_lock Hold(W->Motion);
+		bool More=false;
+		for (u32 I=0; I<W->Count; ++I)
+		{
+			auto& P=W->Planes[I];
+			double& Y=W->Height[I];
+			const double Target=P.Target;
+			if (Y==Target) continue;
+			const double D=double(P.Rate)*Seconds;
+			Y=Y<Target ? std::min(Y+D,Target) : std::max(Y-D,Target);
+			P.Surface=static_cast<float>(Y);
+			W->Index.Volumes[W->Slot[I]].Surface=P.Surface;
+			More |= Y!=Target;
+		}
+		W->Advancing.store(More);
+	}
+
+	u32 Trace(const Fvector& A, const Fvector& B, WetSpan* Output, u32 Capacity)
+	{
+		auto* W=Current();
+		if (!W || !Output || !Capacity) return 0;
+		auto Hold=W->Snapshot();
+		u32 N=0;
+		W->Index.Trace(A.x,A.y,A.z,B.x,B.y,B.z,[&](float From,float To)
+		{
+			Output[N++]={From,To,From>0.f,To<1.f};
+			return N<Capacity;
+		});
+		return N;
 	}
 
 	static Sample Liquid(const WaterVolumes::Volume& V, float Bottom, float Surface, float Depth)
@@ -95,6 +192,7 @@ namespace WaterPhysics
 		{
 			Data->Queries.fetch_add(1, std::memory_order_relaxed);
 		}
+		auto Hold=Data->Snapshot();
 		const auto* V = Data->Index.At(Point.x, Point.y, Point.z);
 		return V ? Liquid(*V, V->Bottom, V->Surface, V->Surface - Point.y) : Sample{};
 	}
@@ -102,7 +200,9 @@ namespace WaterPhysics
 	bool Intersects(const Fvector& Center, float Radius)
 	{
 		World* Data = Current();
-		return Data && Data->Index.Visit(Center.x, Center.y - Radius, Center.y + Radius, Center.z, Radius,
+		if (!Data) return false;
+		auto Hold=Data->Snapshot();
+		return Data->Index.Visit(Center.x, Center.y - Radius, Center.y + Radius, Center.z, Radius,
 			[](const WaterVolumes::Volume& V) { return V.Density > 0; });
 	}
 
@@ -117,6 +217,7 @@ namespace WaterPhysics
 		{
 			Data->Queries.fetch_add(1, std::memory_order_relaxed);
 		}
+		auto Hold=Data->Snapshot();
 		const auto* V = Data->Index.Uniform(Center.x, Center.y, Center.z, Radius);
 		if (!V)
 		{
@@ -138,6 +239,7 @@ namespace WaterPhysics
 			Data->Queries.fetch_add(1, std::memory_order_relaxed);
 		}
 		u32 Count = 0;
+		auto Hold=Data->Snapshot();
 		Data->Index.Column(Point.x, MinY, MaxY, Point.z, [&](const WaterVolumes::Volume& V, float Low, float High)
 		{
 			if (Count && Output[Count - 1].Id == V.Id && Output[Count - 1].Surface == Low)
@@ -157,14 +259,14 @@ namespace WaterPhysics
 		return Count;
 	}
 
-	void BodyEvent(const Fvector& Point, float Speed, float Volume, bool Entering)
+	void BodyEvent(const Fvector& Point, float Speed, float Volume, bool Entering, float ImpactScale)
 	{
 		if (World* Data = Current())
 		{
 			xrCriticalSectionGuard Guard(Data->Lock);
 			if (Data->Events.size() < 128)
 			{
-				Data->Events.push_back({Point, Speed, Volume, Entering});
+				Data->Events.push_back({Point, Speed, Volume, Entering, false, ImpactScale});
 			}
 		}
 	}
@@ -228,6 +330,7 @@ namespace WaterPhysics
 		Edges.clear();
 		if (World* Data = Current())
 		{
+			auto Hold=Data->Snapshot();
 			Data->Index.Visit(Center.x, Center.y - Range, Center.y + Range, Center.z, Range, [&](const WaterVolumes::Volume& V)
 			{
 				auto A = V.Points.back();

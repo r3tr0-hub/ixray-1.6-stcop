@@ -1,6 +1,7 @@
 <shader version="2" r1_static="1">
 	<normal option="ALLOW_WBOIT_TRANSPARENCY">
 		<pass vs="water" ps="water"/>
+		<cull_mode mode="none"/>
 		<sorting priority="2" strict="0"/>
 		<zb test="1" write="0"/>
 		<distort value="1"/>
@@ -33,6 +34,7 @@
 	</normal>
 	<normal>
 		<pass vs="water" ps="water"/>
+		<cull_mode mode="none"/>
 		<sorting priority="2" strict="0"/>
 		<zb test="1" write="0"/>
 		<distort value="1"/>
@@ -63,6 +65,7 @@
 	</normal>
 	<l_special>
 		<pass vs="water" ps="waterd"/>
+		<cull_mode mode="none"/>
 		<blend enable="1" src="srcalpha" dest="invsrcalpha"/>
 		<zb test="1" write="0"/>
 		<fog value="0"/>

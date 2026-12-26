@@ -138,6 +138,8 @@ class CLevel:
 	public IGame_Level, 
 	public IPureClient
 {
+	float m_waterLastY[4]{};
+	bool m_waterLastValid[4]{};
 	u32 NextMonsterCountUpdate = 0;
 	u32 MonsterCountGeneration = u32(-1);
 	#include "Level_network_Demo.h"

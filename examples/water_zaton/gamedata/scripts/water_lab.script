@@ -131,6 +131,68 @@ local function finish(job, reason)
     state.job = nil
 end
 
+-- The board's stock joint is 0.82 m left and 1.17 m above its local origin.
+-- Pitching it by pi/2 puts the long edge along -Z. ALife owns all three
+-- bodies. Only initial placement is scripted; contacts, motion and lift are ODE.
+local function cargo(job, actor, section, pos, pitch)
+    if not system_ini():section_exist(section) or not level.valid_vertex_id(actor:level_vertex_id()) then return end
+    local entity = alife():create(section, pos, actor:level_vertex_id(), actor:game_vertex_id())
+    if not entity then return end
+    if pitch then entity.angle = vec(pitch, 0, 0) end
+    local item = {id=entity.id, name=entity:name(), section=section}
+    state.items[#state.items+1] = item
+    job.pending[#job.pending+1] = item
+    return item
+end
+
+local function deck_test(job, actor)
+    local function stop(reason)
+        finish(job, "Platform FAIL " .. reason)
+    end
+    if not job.deck then
+        job.start = time_global()
+        local origin = actor:position()
+        if (origin.x+268)^2 + (origin.z-110)^2 > 4 or math.abs(origin.y+7.2)>3 then
+            return stop("start at -268,-6.8,110")
+        end
+        for _, x in ipairs({-265.8, -264.2}) do
+            for _, z in ipairs({108.9, 111.1}) do
+                if not location(actor, x, z, 0.5) then return stop("blocked station") end
+            end
+        end
+        job.deck = cargo(job, actor, "wp_lab_raft", vec(-264.18, -7.17, 111.17), math.pi/2)
+        job.case = cargo(job, actor, "wp_lab_case", vec(-266.7, -6.86, 108.6))
+        if not job.deck or not job.case then return stop("creation") end
+        return
+    end
+    local shell, board = shell_for(job.deck)
+    if not shell then return stop("no board") end
+    local p, speed = board:position(), vec(0,0,0)
+    shell:get_linear_vel(speed)
+    local elapsed = time_global() - job.start
+    if not job.load and elapsed >= 3000 then
+        note("Platform empty: origin=(%.3f %.4f %.3f) mass=%.2f", p.x,p.y,p.z,job.deck.mass)
+        if math.abs(p.y+7.2)>0.21 then return stop("orientation or depth") end
+        job.unloaded = p.y
+        job.load = cargo(job, actor, "wp_lab_steel", vec(p.x-0.82,p.y+0.155,p.z-1.17))
+        if not job.load then return stop("no ballast") end
+        job.start = time_global()
+    elseif job.load and elapsed >= 5200 then
+        local cs, case = shell_for(job.case)
+        local ls, load = shell_for(job.load)
+        if not cs or not ls then return stop("missing load or case") end
+        local l, c = load:position(), case:position()
+        local sag = job.unloaded - p.y
+        note("Platform loaded: origin=(%.3f %.4f %.3f) dy=%.4f vy=%.4f ballast=(%.3f %.4f %.3f) case_y=%.4f",
+            p.x,p.y,p.z,sag,speed.y,l.x,l.y,l.z,c.y)
+        local supported = math.abs(l.x-p.x+0.82)<0.74 and math.abs(l.z-p.z+1.17)<0.94 and
+            l.y-p.y>0.035 and l.y-p.y<0.24
+        local afloat = math.abs(p.y+7.2)<0.2 and math.abs(speed.y)<0.25 and math.abs(c.y+7.2)<0.52
+        if not supported or not afloat or sag<0.005 or sag>0.18 then return stop("load, motion or draft") end
+        finish(job,"Platform PASS. Use the sealed case or remove the ballast.")
+    end
+end
+
 local function advance(job)
     local actor = db.actor
     if not actor or not actor:alive() or level.name() ~= "zaton" or not alife() then
@@ -149,6 +211,7 @@ local function advance(job)
         end
         return
     end
+    if job.deck_test then return deck_test(job, actor) end
     if #state.items == job.count then
         finish(job, "All shells active.")
         return
@@ -209,6 +272,17 @@ end
 function report()
     bind()
     state.inspect = true
+end
+
+function platform()
+    if not ready() then return end
+    if state.clear or state.job or #state.items > 0 then
+        note("Run water_lab.clear() before another test.")
+        return
+    end
+    bind()
+    state.job = {deck_test=true, pending={}, count=3, height=0.155, start=time_global()}
+    note("Platform queued. Wait 10 seconds before taking either case.")
 end
 
 function drop(count, height)

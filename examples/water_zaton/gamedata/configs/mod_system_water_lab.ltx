@@ -11,7 +11,18 @@ water_displacement = 0.240000
 [wp_lab_steel]:box_metall_01
 class = O_PHYS_S
 water_displacement = 0.003000
+water_carry = true
 
 [wp_lab_neutral]:box_metall_01
 class = O_PHYS_S
 water_displacement = 0.014985
+water_carry = true
+
+[wp_lab_raft]:physic_object
+visual = dynamics\scene_objects\hospital\hospital_wooden_board_01.ogf
+water_displacement = 0.042
+water_drag = 3
+water_angular_drag = 3
+
+[wp_lab_case]:wp_lab_steel
+water_displacement = 0.022

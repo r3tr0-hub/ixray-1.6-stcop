@@ -2,6 +2,7 @@
 // Link to the repository's ODE target with dSINGLE and C++20 or newer.
 #include "../ODE/WaterForces.h"
 #include <chrono>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -169,6 +170,56 @@ struct Scene
 	}
 };
 
+void EntryAndCarryTests()
+{
+	Shape Board = Make(Geometry::Box, 1.f, 0.05f, 0.3f);
+	const float Area = Board.Footprint();
+	Board.Axis[0] = {0, 1, 0};
+	Board.Axis[1] = {-1, 0, 0};
+	const float Edge = Board.Footprint();
+	Require(Area > Edge * 19.f, "broadside area vs edge");
+	Response Flat, Upright, Across, Staying;
+	const float Big = Entry(Flat, {0, -6, 0}, Area, 1000, 55, 0.01f, 1.f, true);
+	const float Small = Entry(Upright, {0, -6, 0}, Edge, 1000, 55, 0.01f, 1.f, true);
+	const float Graze = Entry(Across, {6, 0, 0}, Area, 1000, 55, 0.01f, 1.f, true);
+	Entry(Staying, {0, -6, 0}, Area, 1000, 55, 0.01f, 1.f, false);
+	Require(Big > Small && Small > Graze && Flat.Drag.Y > Upright.Drag.Y && Upright.Drag.Y > 0.f &&
+		Flat.Drag.Y * 0.01f < 55.f * 6.f && !Across.Drag.Y && !Staying.Drag.Y, "single pressure impulse");
+	std::printf("Water entry: flat/edge/grazing scale %.4f %.4f %.4f, added normal impulse %.3f %.3f Ns\n",
+		Big, Small, Graze, Flat.Drag.Y * 0.01f, Upright.Drag.Y * 0.01f);
+
+	const auto Cube = Make(Geometry::Box, 0.5f, 0.5f, 0.5f);
+	const auto Shear = Measure(Cube, [](Vector Point, float, float, auto&& Accept)
+	{
+		Accept(-1, 1, 1000.f, 3.f, 2.f, Vector{0.f, 0.f, Point.X > 0.f ? 1.f : -1.f});
+	});
+	const Response Twist = Solve(Shear, {}, 1.f, 1000.f, {}, Gravity, 0.01f);
+	const Response Still = Solve(Measure(Cube, Pool{1.f, {1, 0, 0}}), {}, 1.f, 1000.f, {}, Gravity, 0.01f);
+	Require(Twist.CurrentTorque.Y < -500.f && Twist.Flow.LengthSquared() < 0.001f &&
+		Still.CurrentTorque.LengthSquared() < 0.001f, "nonuniform flow couple only");
+	std::printf("Counterflow torque %.3f Nm\n", Twist.CurrentTorque.Y);
+
+	for (float Dt : {0.005f, 0.01f, 0.02f})
+	{
+		Scene Case(Make(Geometry::Box, 0.22f, 0.1f, 0.125f), 15.f, 0.3f);
+		for (int I = 0; I < int(2.f / Dt); ++I)
+		{
+			const Vector F = CarryAcceleration(Vector{0, -1.5f, 0} - FromODE(dBodyGetPosition(Case.Body)),
+				FromODE(dBodyGetLinearVel(Case.Body)), Gravity, Dt) * Case.Mass;
+			Require(F.LengthSquared() <= 1501.f * 1501.f, "carry bounded acceleration");
+			dBodyAddForce(Case.Body, F.X, F.Y, F.Z);
+			Case.Step(Dt);
+		}
+		const float Held = dBodyGetPosition(Case.Body)[1];
+		Response Released;
+		for (int I = 0; I < int(8.f / Dt); ++I)
+			Released = Case.Step(Dt);
+		std::printf("Carry %.3f s, held center y=%.4f, released fraction %.6f\n", Dt, Held, Released.Fraction);
+		Require(Held < -1.25f && Held > -1.6f && std::abs(Released.Fraction - 15.f / 22.f) < 0.002f,
+			"submerged carry and buoyant recovery");
+	}
+}
+
 void MotionTests()
 {
 	const Shape Box = Make(Geometry::Box, 0.5f, 0.5f, 0.5f);
@@ -269,6 +320,9 @@ void FloorContactTest()
 		const int Count = dCollide(Solid, Floor, 8, &Contacts[0].geom, sizeof(dContact));
 		for (int J = 0; J < Count; ++J)
 		{
+			// Match the game's Coulomb friction pyramid. Approx0 interprets
+			// mu as a fixed force cap rather than a friction coefficient.
+			Contacts[J].surface.mode = dContactApprox1;
 			Contacts[J].surface.mu = 0.8f;
 			Joints[J] = dJointCreateContact(Steel.World, nullptr, &Contacts[J]);
 			dJointAttach(Joints[J], Steel.Body, nullptr);
@@ -366,7 +420,17 @@ void Benchmark(int Bodies, bool Wet, bool Cache)
 
 int main()
 {
+	// A solver fallback can still produce a plausible final height. Treat any
+	// such diagnostic as a failure even when the last sample is in tolerance.
+	dSetMessageHandler([](int Code, const char* Format, va_list Args)
+	{
+		std::fprintf(stderr, "FAIL ODE message %d: ", Code);
+		std::vfprintf(stderr, Format, Args);
+		std::fputc('\n', stderr);
+		std::exit(1);
+	});
 	GeometryTests();
+	EntryAndCarryTests();
 	MotionTests();
 	LinkedTest();
 	FloorContactTest();

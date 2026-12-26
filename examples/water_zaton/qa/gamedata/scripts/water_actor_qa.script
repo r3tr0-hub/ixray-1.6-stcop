@@ -89,7 +89,9 @@ local function tick(run)
 		if air > run.last_air and not level.water_head_wet() then run.gains = run.gains + 1 end
 		run.low = math.min(run.low, air)
 		run.last_air = air
-		actor:set_movement_state(wishful, jump, under)
+		-- The classic controller drifts down at rest. Hold ascent through
+		-- the recovery window rather than releasing it on the first breath.
+		actor:set_movement_state(wishful, jump, true)
 		if not level.water_head_wet() and level.water_actor_state() == 3 and air > run.loaded + 0.04 and run.gains >= 2 then
 			note("recovered min_air=%.6f air=%.6f increases=%d t=%.3f", run.low, air, run.gains, t)
 			finish(run, true, "saved immersion, oxygen and recovery")
@@ -97,6 +99,23 @@ local function tick(run)
 		return run.done
 	end
 
+	if run.surfacing then
+		actor:set_movement_state(wishful, crouch, false)
+		actor:set_movement_state(wishful, jump, true)
+		if not level.water_head_wet() then
+			run.breathing = run.breathing or t
+			run.low_hp = math.min(run.low_hp, hp)
+			if hp - run.low_hp >= 0.04 and air > 0.05 then
+				note("repaid amount=%.6f seconds=%.3f air=%.6f", hp - run.low_hp, t - run.breathing, air)
+				finish(run, true, "oxygen exhaustion, damage, ascent and gradual recovery")
+			elseif t - run.breathing > 4 then
+				finish(run, false, "no observed recovery of drowning damage")
+			end
+		else
+			run.low_hp = math.min(run.low_hp, hp)
+		end
+		return run.done
+	end
 	if not run.placed then return false end
 	if not run.wet and not under then
 		if t > 12 then finish(run, false, "no dive, check depth and input locks") end
@@ -122,7 +141,7 @@ local function tick(run)
 		elseif air < 0.35 and not run.request then
 			finish(run, false, "save callback missing")
 		end
-	elseif run.mode == "drown" then
+	elseif run.mode == "drown" or run.mode == "recover_damage" then
 		if not run.empty then
 			if hp < run.hp - 0.025 then
 				finish(run, false, "damage before oxygen exhaustion")
@@ -135,7 +154,11 @@ local function tick(run)
 			finish(run, false, "oxygen replenished underwater")
 		elseif t - run.empty >= 0.45 and run.hp_empty - hp >= 0.035 then
 			note("damage seconds=%.3f lost_hp=%.6f", t - run.empty, run.hp_empty - hp)
-			finish(run, true, "health falls only after oxygen exhaustion")
+			if run.mode == "recover_damage" then
+				run.surfacing, run.low_hp = true, hp
+			else
+				finish(run, true, "health falls only after oxygen exhaustion")
+			end
 		elseif t - run.empty > 3 then
 			finish(run, false, "missing drowning damage, check god mode")
 		end
@@ -206,4 +229,8 @@ end
 
 function drown(x, y, z)
 	start({mode="drown", x=x or -268, y=y or -6.8, z=z or 110})
+end
+
+function recover_damage(x, y, z)
+	start({mode="recover_damage", x=x or -268, y=y or -6.8, z=z or 110})
 end

@@ -13,7 +13,7 @@
 #include "xr_input.h"
 #include "IGame_Level.h"
 #include "../Common/WaterView.h"
-#include <atomic>
+#include <mutex>
 
 #include "../xrCore/xrCore.h"
 
@@ -28,18 +28,27 @@
 ENGINE_API	float			psVisDistance	= 1.f;
 namespace WaterView
 {
-	static std::atomic<const IGame_Level*> Primary{nullptr};
-	static std::atomic<float> CameraDepth{0.f};
+	static std::mutex FrameGuard;
+	static const IGame_Level* Primary = nullptr;
+	static Effects Snapshot{};
 
-	void SetDepth(const IGame_Level* Owner, float Value)
+	void Publish(const IGame_Level* Owner, const Effects& Frame)
 	{
-		CameraDepth.store(Value, std::memory_order_relaxed);
-		Primary.store(Owner, std::memory_order_release);
+		std::lock_guard Lock(FrameGuard);
+		Primary = Owner;
+		Snapshot = Frame;
+	}
+
+	void Read(Effects& Frame)
+	{
+		std::lock_guard Lock(FrameGuard);
+		Frame = Primary && Primary == g_pGameLevel ? Snapshot : Effects{};
 	}
 
 	float Depth()
 	{
-		return Primary.load(std::memory_order_acquire) == g_pGameLevel ? CameraDepth.load(std::memory_order_relaxed) : 0.f;
+		std::lock_guard Lock(FrameGuard);
+		return Primary && Primary == g_pGameLevel ? Snapshot.Camera.x : 0.f;
 	}
 }
 static const float			MAX_NOISE_FREQ	= 0.03f;

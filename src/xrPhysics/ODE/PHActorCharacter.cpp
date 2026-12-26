@@ -445,11 +445,13 @@ bool CPHActorCharacter::UpdateSwim(const ActorWater::Command& Next, ActorWater::
 	}
 	Result = SwimFeedback;
 	SwimFeedback.HealthLoss = 0.f;
+	SwimFeedback.DrowningLoss = 0.f;
+	SwimFeedback.BreathingTime = 0.f;
 	SwimFeedback.Effort = 0.f;
 	// Several input updates can precede one physics tick at high render rates.
 	const float PendingRise = SwimCommand.LedgeRise;
 	SwimCommand = Next;
-	if (PendingRise > 0.f && Next.Wet && Next.Direction.y > 0.f)
+	if (PendingRise > 0.f && Next.Wet && Next.Direction.y >= 0.f && Next.Direction.square_magnitude() > 0.01f)
 	{
 		SwimCommand.LedgeRise = PendingRise;
 	}
@@ -470,11 +472,15 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 
 	Fvector Feet;
 	GetPosition(Feet);
-	const Immersion Water = Inspect(Feet, SwimCommand.HeadHeight, WaterMode);
+	const Immersion Water = Inspect(Feet, SwimCommand.HeadHeight, WaterMode, SwimCommand.Tuning.Classic);
 	WaterMode = Water.Mode;
 	const Parameters& Tuning = SwimCommand.Tuning;
 	const float Suffocating = Breathe(SwimFeedback.Air, Water.HeadWet, Step, SwimCommand.BreathSeconds, Tuning.RecoverySeconds);
-	SwimFeedback.HealthLoss += Tuning.Drowning * Suffocating;
+	SwimFeedback.DrowningLoss += Tuning.Drowning * Suffocating;
+	if (!Water.HeadWet)
+	{
+		SwimFeedback.BreathingTime += Step;
+	}
 	if (Water.Fluid.Wet)
 	{
 		SwimFeedback.HealthLoss += std::max(Water.Fluid.Damage, 0.f) * Step;
@@ -482,7 +488,7 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 
 	const float Rise = SwimCommand.LedgeRise;
 	SwimCommand.LedgeRise = 0.f;
-	if (!Water.Fluid.Wet || m_elevator_state.ClimbingState() || !dBodyGetGravityMode(m_body))
+	if (m_elevator_state.ClimbingState() || !dBodyGetGravityMode(m_body))
 	{
 		ExitTime = 0.f;
 		return false;
@@ -494,11 +500,22 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 	if (ExitTime > 0.f)
 	{
 		ExitTime = std::max(0.f, ExitTime - Step);
-		if (Velocity.y > 0.f)
+		if (Velocity.y > 0.f || (Tuning.Classic && Velocity.y > -1.f && ExitTime > 0.f))
 		{
+			// Wall contacts can remove the initial horizontal speed. Maintain a
+			// short push over the lip while gravity and contacts control height.
+			if (Tuning.Classic)
+			{
+				const float Gain = m_mass * ResponseRate(0.065f, Step);
+				dBodyAddForce(m_body, (ExitDirection.x - Velocity.x) * Gain, 0.f, (ExitDirection.z - Velocity.z) * Gain);
+			}
 			return true;
 		}
 		ExitTime = 0.f;
+	}
+	if (!Water.Fluid.Wet)
+	{
+		return false;
 	}
 	if (!Swimming(WaterMode))
 	{
@@ -517,15 +534,30 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 	{
 		// A single impulse after clearance checks. The ODE solver handles the
 		// ascent, including any collision that a moving obstacle introduces.
-		const float Speed = std::min(9.f, std::sqrt(2.f * Gravity * (Rise + 0.16f)));
+		const float Speed = std::min(11.f, std::sqrt(2.f * Gravity * (Rise + 0.16f)));
 		const float Delta = std::max(0.f, Speed - Velocity.y);
-		dBodyAddForce(m_body, m_mass * (Input.x * Tuning.Speed - Velocity.x) / Step, m_mass * Delta / Step, m_mass * (Input.z * Tuning.Speed - Velocity.z) / Step);
+		ExitDirection.set(Input.x, 0.f, Input.z);
+		if (Tuning.Classic)
+		{
+			ExitDirection.normalize_safe();
+		}
+		ExitDirection.mul(std::min(3.f, Tuning.Speed));
+		dBodyAddForce(m_body, m_mass * (ExitDirection.x - Velocity.x) / Step, m_mass * Delta / Step, m_mass * (ExitDirection.z - Velocity.z) / Step);
 		ExitTime = 0.65f;
 		return true;
 	}
 
 	const float Effort = std::min(1.f, Input.magnitude());
 	SwimFeedback.Effort += Effort * Step;
+	if (Tuning.Classic)
+	{
+		const auto Next = Stroke({Relative.x, Relative.y, Relative.z}, {Input.x, Input.y, Input.z},
+			Water.Depth - SwimCommand.HeadHeight, Drag, Step, Tuning);
+		const float Scale = m_mass / Step;
+		dBodyAddForce(m_body, Scale * (Next.X - Relative.x), Scale * (Next.Y - Relative.y) + m_mass * Gravity,
+			Scale * (Next.Z - Relative.z));
+		return true;
+	}
 	const float Rate = ResponseRate(Tuning.Response, Step);
 	const float ActiveLimit = Effort > 0.02f ? Tuning.Acceleration : Tuning.Braking;
 	Fvector Accel(Input.x * Tuning.Speed - Relative.x, 0.f, Input.z * Tuning.Speed - Relative.z);
