@@ -691,6 +691,12 @@ void CPHSimpleCharacter::PhTune(dReal step)
 	{
 		b_lose_control = true;
 		b_depart_control = true;
+		if (OnDeck && !m_elevator_state.ClimbingState())
+		{
+			// Horizontal velocity already includes contact momentum. Keep the
+			// vertical component of the deck's movement at takeoff as well.
+			m_jump_accel.y += std::clamp(DeckMotion.y, -1.2f, 1.2f);
+		}
 		dBodySetLinearVel(m_body, m_jump_accel.x, m_jump_accel.y, m_jump_accel.z);
 		dVectorSet(m_jump_depart_position, dBodyGetPosition(m_body));
 
@@ -1236,6 +1242,17 @@ void CPHSimpleCharacter::SafeAndLimitVelocity()
 				l_limit=ll_limit;
 		}
 
+		// Walking speed is relative to the contact point of a moving or
+		// rotating deck. Clamping world speed would brake an actor walking
+		// with the current and speed them up when walking against it.
+		const bool DeckWalk = OnDeck && is_control && !b_lose_control && !m_external_push &&
+			!b_external_impulse && !b_jumping && !SwimStep;
+		Fvector Relative;
+		if (DeckWalk)
+		{
+			Relative.sub(cast_fv(linear_velocity), DeckMotion);
+			mag = Relative.magnitude();
+		}
 		m_mean_y=m_mean_y*0.9999f+linear_velocity[1]*0.0001f;
 		if(mag>l_limit)
 		{
@@ -1244,7 +1261,10 @@ void CPHSimpleCharacter::SafeAndLimitVelocity()
 			
 				dReal f=mag/l_limit;
 
-				if(b_lose_ground&&linear_velocity[1]<0.f&&linear_velocity[1]>-default_l_limit)
+				if (DeckWalk)
+					dBodySetLinearVel(m_body, DeckMotion.x + Relative.x / f, DeckMotion.y + Relative.y / f,
+						DeckMotion.z + Relative.z / f);
+				else if(b_lose_ground&&linear_velocity[1]<0.f&&linear_velocity[1]>-default_l_limit)
 					dBodySetLinearVel(m_body,linear_velocity[0]/f,linear_velocity[1],linear_velocity[2]/f);///f
 				else
 					CutVelocity(l_limit,0.f);

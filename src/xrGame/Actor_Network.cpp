@@ -15,6 +15,9 @@
 #include "ActorEffector.h"
 #include "ui/UIArtefactPanel.h"
 #include "../xrPhysics/IPHWorld.h"
+#include "../xrPhysics/PHCaptureWater.h"
+#include "../xrPhysics/IPhysicsShellHolder.h"
+#include "PHMovementControl.h"
 #include "../xrPhysics/WaterPhysics.h"
 #include "../xrPhysics/ActorCameraCollision.h"
 #include "Level.h"
@@ -764,6 +767,7 @@ void CActor::net_Destroy	()
 	}
 	LightPerception.Reset();
 	ResetCameraFocus();
+	PendingWaterHand = {};
 	Level().AuraEffects().clear_all();
 
 	if (g_pGameLevel)
@@ -1516,6 +1520,7 @@ namespace ActorWater
 {
 	constexpr u32 AirTag = 0x31524941; // AIR1
 	constexpr u32 MotionTag = 0x314d4157; // WAM1
+	constexpr u32 HandTag = 0x31444857; // WHD1
 	constexpr u32 MaxPlanes = 4;
 
 	struct SavedState
@@ -1557,6 +1562,51 @@ namespace ActorWater
 			}
 		}
 	};
+}
+
+bool CActor::WaterHandState::Valid() const
+{
+	return Id != u16(-1) && LevelId && Section && Name &&
+		_valid(Right) && _valid(Up) && std::abs(Right.square_magnitude() - 1.f) < .01f &&
+		std::abs(Up.square_magnitude() - 1.f) < .01f && std::abs(Right.dotproduct(Up)) < .01f;
+}
+
+bool CActor::GetWaterHandState(WaterHandState& State)
+{
+	if (!IsGameTypeSingle() || !g_Alive() || m_holder || !WaterPhysics::Enabled() || !character_physics_support())
+		return false;
+	auto* Movement = character_physics_support()->movement();
+	auto* Capture = Movement ? Movement->PHCapture() : nullptr;
+	auto* Target = Capture ? phcapture_water_target(Capture) : nullptr;
+	Fmatrix Rotation;
+	if (!Target || Target->ObjectGetDestroy() || !phcapture_water_state(Capture, Rotation))
+		return false;
+	const char* Section = Target->ObjectNameSect();
+	const char* Name = Target->ObjectName();
+	if (!Section || !*Section || !Name || !*Name)
+		return false;
+	State.Id = Target->ObjectID();
+	State.LevelId = ActorWater::SavedState::CurrentLevel();
+	State.Section = crc32(Section, xr_strlen(Section));
+	State.Name = crc32(Name, xr_strlen(Name));
+	State.Right = Rotation.i;
+	State.Up = Rotation.j;
+	if (!State.Valid())
+		return false;
+	Msg("* Water: saved hand #%u (%s), right=(%.3f %.3f %.3f)", u32(State.Id), Section, VPUSH(State.Right));
+	return true;
+}
+
+void CActor::QueueWaterHand(const WaterHandState& State)
+{
+	if (!State.Valid() || !IsGameTypeSingle() || State.LevelId != ActorWater::SavedState::CurrentLevel())
+	{
+		Msg("* Water: discarded invalid or foreign hand state");
+		return;
+	}
+	PendingWaterHand = State;
+	WaterHandWaitStart = 0;
+	Msg("* Water: queued hand #%u", u32(State.Id));
 }
 
 void CActor::save(NET_Packet& output_packet)
@@ -1617,6 +1667,18 @@ void CActor::save(NET_Packet& output_packet)
 			output_packet.w_float(P.Target);
 			output_packet.w_float(P.Rate);
 		}
+	}
+
+	WaterHandState Hand;
+	if (GetWaterHandState(Hand))
+	{
+		output_packet.w_u32(ActorWater::HandTag);
+		output_packet.w_u16(Hand.Id);
+		output_packet.w_u32(Hand.LevelId);
+		output_packet.w_u32(Hand.Section);
+		output_packet.w_u32(Hand.Name);
+		output_packet.w_vec3(Hand.Right);
+		output_packet.w_vec3(Hand.Up);
 	}
 
 	//output_packet.w_u8(u8(m_inventory_disabled));
@@ -1723,6 +1785,30 @@ void CActor::load(IReader& input_packet)
 			input_packet.seek(Start);
 	}
 
+	PendingWaterHand = {};
+	constexpr intptr_t HandBytes = sizeof(u16) + 4 * sizeof(u32) + 6 * sizeof(float);
+	if (input_packet.elapsed() >= HandBytes)
+	{
+		const auto Start = input_packet.tell();
+		if (input_packet.r_u32() == ActorWater::HandTag)
+		{
+			WaterHandState Hand;
+			Hand.Id = input_packet.r_u16();
+			Hand.LevelId = input_packet.r_u32();
+			Hand.Section = input_packet.r_u32();
+			Hand.Name = input_packet.r_u32();
+			Hand.Right.x = input_packet.r_float();
+			Hand.Right.y = input_packet.r_float();
+			Hand.Right.z = input_packet.r_float();
+			Hand.Up.x = input_packet.r_float();
+			Hand.Up.y = input_packet.r_float();
+			Hand.Up.z = input_packet.r_float();
+			QueueWaterHand(Hand);
+		}
+		else
+			input_packet.seek(Start);
+	}
+
 	//set_inventory_disabled(!!input_packet.r_u8());
 	//set_pda_disabled(!!input_packet.r_u8());
 	//set_use_disabled(!!input_packet.r_u8());
@@ -1818,6 +1904,21 @@ void CActor::Serialize(ISaveObject& Object)
 					if (!Object.IsSave())
 						WaterSave.Apply(DrowningDebt);
 				}
+			}
+		}
+
+		WaterHandState Hand;
+		if (!Object.IsSave())
+			PendingWaterHand = {};
+		if (!Object.IsSave() || GetWaterHandState(Hand))
+		{
+			BEGIN_CHUNK(Object, "CActor::WaterHandV1")
+			{
+				Object << Hand.Id << Hand.LevelId << Hand.Section << Hand.Name;
+				Object << Hand.Right.x << Hand.Right.y << Hand.Right.z;
+				Object << Hand.Up.x << Hand.Up.y << Hand.Up.z;
+				if (!Object.IsSave())
+					QueueWaterHand(Hand);
 			}
 		}
 

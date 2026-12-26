@@ -719,6 +719,23 @@ private:
 	ActorWater::State WaterMode = ActorWater::State::Dry;
 	float Air = 1.f;
 	float DrowningDebt = 0.f;
+	// Save just a reference and the requested rotation relative to the camera.
+	// ALife owns position, velocity, lifetime and the physical shell itself.
+	struct WaterHandState
+	{
+		u16 Id = u16(-1);
+		u32 LevelId = 0;
+		u32 Section = 0;
+		u32 Name = 0;
+		Fvector Right{1.f, 0.f, 0.f};
+		Fvector Up{0.f, 1.f, 0.f};
+		bool Valid() const;
+	};
+	WaterHandState PendingWaterHand;
+	u32 WaterHandWaitStart = 0;
+	bool GetWaterHandState(WaterHandState& State);
+	void QueueWaterHand(const WaterHandState& State);
+	void RestoreWaterHand();
 	float WadeScale = 1.f;
 	float LedgeCooldown = 0.f;
 	bool HeadWet = false;

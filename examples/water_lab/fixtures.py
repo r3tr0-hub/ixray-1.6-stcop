@@ -1,6 +1,6 @@
 """Build the training props from dimensions, without reading or copying game meshes."""
 from collections import defaultdict
-from math import sqrt
+from math import cos, hypot, pi, sin, sqrt
 from struct import pack as struct_pack
 
 WOOD = r"wood\wood_board_01"
@@ -38,14 +38,17 @@ class Prop:
         self.parts = []
         self.groups = defaultdict(list)
 
-    def bone(self,name,parent,mass,size,c=ZERO,offset=ZERO,limit=0.,axis=2):
-        """One collision box and one rigid skin influence. Zero limit merges with the parent."""
+    def bone(self,name,parent,mass,size,c=ZERO,offset=ZERO,limit=0.,axis=2,cylinder=False):
+        """One primitive and one rigid skin influence. Zero limit merges with the parent."""
         idx = len(self.parts)
         assert not parent or parent in [p[0] for p in self.parts]
         half = tuple(dim/2 for dim in size)
         obb = pack("15f",*I,*c,*half)
         r = sqrt(sum(x*x for x in half))
-        data = pack("HH",1,0)+obb+pack("12f",*c,r,*c,0,1,0,size[1],max(half[0],half[2]))
+        # SBoneShape serializes the box, sphere and cylinder regardless of type.
+        # stCylinder = 3, Fcylinder stores center, direction, height and radius.
+        assert not cylinder or size[0] == size[2]
+        data = pack("HH",3 if cylinder else 1,0)+obb+pack("12f",*c,r,*c,0,1,0,size[1],max(half[0],half[2]))
         data += pack("I",2 if limit else 0)
         for k in range(3):
             a = limit if k == axis else 0.
@@ -149,6 +152,65 @@ def float_box():
     return p
 
 
+def barrel():
+    p = Prop()
+    b = p.bone("barrel","",20,(.54,.58,.54),cylinder=True)
+    # Use only the uninterrupted patches of weathered enamel and yellow paint.
+    enamel, yellow = r"prop\prop_letterbox", r"item\item_medkit_2"
+    patches = {enamel:(.632,.315,.10,.157), yellow:(.797,.07,.155,.09)}
+
+    def vertex(tex,pos,n,t,bt,u,v):
+        if tex in patches:
+            x,y,w,h = patches[tex]
+            u,v = x+w*u,y+h*v
+        p.groups[tex].append((pos,pack("14fI",*pos,*n,*t,*bt,u,v,b)))
+
+    def radial(i,count):
+        a = 2*pi*(i%count)/count
+        return sin(a),cos(a)
+
+    def skin(profile,count=32,x=0):
+        # Each row gives the start height, radius and finish of one band.
+        # Advance V by arc length, including horizontal faces of the rolled rims.
+        lengths = [hypot(y1-y0,r1-r0) for (y0,r0,_),(y1,r1,_) in zip(profile,profile[1:])]
+        total = sum(lengths)
+        v = 0.
+        for (y0,r0,tex),(y1,r1,_),length in zip(profile,profile[1:],lengths):
+            dy,dr = (y1-y0)/length,(r1-r0)/length
+            for i in range(count):
+                for j,y,r,h in ((0,y0,r0,0),(1,y0,r0,0),(1,y1,r1,length),(0,y1,r1,length)):
+                    s,c = radial(i+j,count)
+                    u = ((i%8)+j)/8 if tex in patches else (i+j)/count
+                    vertex(tex,(x+r*s,y,r*c),(dy*s,-dr,dy*c),(c,0,-s),
+                           (dr*s,dy,dr*c),u,(v+h)/total)
+            v += length
+
+    def lid(tex,y,r,sign,count=32,x=0):
+        # Pair adjacent fan triangles into the quads expected by Prop.save.
+        for i in range(0,count,2):
+            for j in (None,i,i+1,i+2):
+                s,c = (0,0) if j is None else radial(sign*j,count)
+                vertex(tex,(x+r*s,y,r*c),(0,sign,0),(1,0,0),(0,0,-sign),
+                       .5+.5*s,.5-.5*sign*c)
+
+    skin([(-.268,.232,IRON),(-.286,.249,STEEL),(-.29,.257,IRON),(-.29,.265,STEEL),
+          (-.285,.27,IRON),(-.273,.27,IRON),(-.266,.255,enamel),
+          (-.132,.255,enamel),(-.122,.267,enamel),(-.108,.267,enamel),(-.098,.255,enamel),
+          (-.04,.255,yellow),(-.029,.255,enamel),(-.016,.255,yellow),(.035,.255,enamel),
+          (.098,.255,enamel),(.108,.267,enamel),(.122,.267,enamel),(.132,.255,enamel),
+          (.266,.255,IRON),(.273,.27,IRON),(.285,.27,STEEL),(.29,.265,IRON),
+          (.29,.257,STEEL),(.286,.249,IRON),(.268,.232,None)])
+    lid(enamel,-.268,.232,-1)
+    lid(enamel,.268,.232,1)
+    # Raised octagonal bung and smaller vent on the recessed head.
+    for x,r,finish in ((.147,.042,STEEL),(-.162,.021,yellow)):
+        skin([(.268,r,IRON),(.275,r,IRON),(.277,r*.8,finish),
+              (.283,r*.8,finish),(.286,r*.68,None)],8,x)
+        lid(finish,.286,r*.68,1,8,x)
+    p.box(b,IRON,(.147,.287,0),(.039,.004,.008))
+    return p
+
+
 def pair():
     p=Prop()
     for i,side in enumerate((-1,1)):
@@ -164,5 +226,5 @@ def pair():
 
 def build_props(root):
     root.mkdir(exist_ok=True,parents=True)
-    for name,make in (("pontoon",pontoon),("float",float_box),("lift",lift),("pair",pair)):
+    for name,make in (("pontoon",pontoon),("float",float_box),("lift",lift),("pair",pair),("barrel",barrel)):
         make().save(root/(name+".ogf"))

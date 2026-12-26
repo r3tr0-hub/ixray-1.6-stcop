@@ -333,6 +333,14 @@ struct Properties
 	float AngularDrag = 1.f;
 };
 
+// Only hydrodynamic loads applied by this solver, never the accumulated
+// external ODE force/torque. Stored for one fixed step on single-body shells.
+struct AppliedLoad
+{
+	Vector Force;
+	Vector Torque;
+};
+
 struct Response
 {
 	Vector Center;
@@ -445,6 +453,20 @@ inline float Entry(Response& Result, Vector Velocity, float Area, float Density,
 	const float Incidence = Normal / std::max(0.1f, Speed);
 	const float Energy = std::min(10000.f, Area * Normal * Normal * Mass);
 	return std::clamp(0.32f + Incidence * 0.24f + 0.18f * std::sqrt(std::sqrt(Energy)), 0.32f, 2.4f);
+}
+
+// Physics may run several times between two camera samples. Smooth the
+// derivative, not the target position. Clamp fast mouse turns and large
+// changes in the permitted reach so they cannot launch a held body.
+inline Vector HandVelocity(Vector Previous, Vector Travel, float Step)
+{
+	if (!(Step > 0.f) || !Travel.Finite() || !Previous.Finite())
+		return {};
+	const Vector Next = (Previous * 0.045f + Travel) * (1.f / (0.045f + Step));
+	const float V2 = Next.LengthSquared();
+	if (!ValidFloat(V2))
+		return {};
+	return V2 > 100.f ? Next * (10.f / std::sqrt(V2)) : Next;
 }
 
 // Implicit critically damped spring, acceleration in m/s^2. The prop remains

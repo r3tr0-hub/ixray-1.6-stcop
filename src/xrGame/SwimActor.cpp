@@ -6,6 +6,8 @@
 #include "UIGameCustom.h"
 #include "../xrEngine/CameraBase.h"
 #include "../xrPhysics/IPHCharacter.h"
+#include "../xrPhysics/IPhysicsShellHolder.h"
+#include "../xrPhysics/PHCaptureWater.h"
 #include "../xrPhysics/PhysicsShell.h"
 #include "../xrPhysics/SwimControl.h"
 #ifdef IXRAY_UNIT_TEST
@@ -91,19 +93,37 @@ void CActor::ResetSwimControl()
 
 float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& Input, float Radius, Fvector& DeckVelocity)
 {
-	if (Swim.LedgeHeight <= 0.f)
-	{
-		return 0.f;
-	}
+	if (Swim.LedgeHeight <= 0.f) return 0.f;
 	Fvector Forward(Input.x, 0.f, Input.z);
-	if (Forward.square_magnitude() < 0.25f)
-	{
-		return 0.f;
-	}
+	if (Forward.square_magnitude() < 0.25f) return 0.f;
 	Forward.normalize();
+	const Fvector Side(-Forward.z, 0.f, Forward.x);
+	const Fvector Up(0.f, 1.f, 0.f), Down(0.f, -1.f, 0.f);
 	const float Reach = Radius + 0.40f;
+	auto* Movement = character_physics_support()->movement();
+	auto* Capture = Movement->PHCapture();
+	auto* Held = phcapture_water_target(Capture);
+	// A conventional drag, or a capture still being detached, cannot vault.
+	if (Capture && (!Swim.Inertial || !Held)) return 0.f;
+
 	auto& Space = Level().ObjectSpace;
 	collide::rq_result Hit{};
+	collide::rq_results Results;
+	const auto Pick = [&](const Fvector& From, const Fvector& Dir, float Range, collide::rq_target Mask)
+	{
+		if (!Held || Mask == collide::rqtStatic)
+			return Space.RayPick(From, Dir, Range, Mask, Hit, this);
+		// Filter BEFORE the closest hit is selected. A crate must neither
+		// become a step nor hide a wall, a ceiling or another floating prop.
+		const auto Other = [](const collide::ray_defs&, CObject* Object, void* Context)
+		{
+			return Object->ID() != static_cast<IPhysicsShellHolder*>(Context)->ObjectID();
+		};
+		const collide::ray_defs Ray(From, Dir, Range, CDB::OPT_CULL | CDB::OPT_ONLYNEAREST, Mask);
+		if (!Space.RayQuery(Results, Ray, nullptr, Held, Other, this)) return false;
+		Hit = Results.r_any();
+		return true;
+	};
 	const auto Normal = [&Space](const collide::rq_result& Contact)
 	{
 		Fvector N(0.f, 0.f, 0.f);
@@ -117,26 +137,22 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		return N;
 	};
 	Fvector Probe(Feet.x, Surface - 0.26f, Feet.z);
-	// A shallow floating slab may have no solid face 26 cm underwater.
-	// Identify the support from above before requiring a wall for a land exit.
-	const bool WallHit = Space.RayPick(Probe, Forward, Radius + 0.22f, collide::rqtStatic, Hit, this);
+	const bool WallHit = Pick(Probe, Forward, Radius + 0.22f, collide::rqtStatic);
 	const Fvector Wall = WallHit ? Normal(Hit) : Fvector(0.f, 0.f, 0.f);
 	const bool StaticLip = WallHit && std::abs(Wall.dotproduct(Forward)) >= 0.65f && std::abs(Wall.y) <= 0.55f;
 	if (!StaticLip && !Swim.Inertial) return 0.f;
 
-	// Check the lip, landing surface and head clearance. The tests only
-	// authorize a stroke. The collider remains live for the entire exit.
-	Probe.y = Surface + Swim.LedgeHeight + 0.05f;
-	if (Space.RayPick(Probe, Forward, Reach, collide::rqtBoth, Hit, this))
-	{
-		return 0.f;
-	}
+	const float Ceiling = Surface + Swim.LedgeHeight + 0.05f;
+	const float TopRay = Swim.LedgeHeight + 0.23f;
+	Probe.y = Ceiling;
+	if (Pick(Probe, Forward, Reach, collide::rqtBoth)) return 0.f;
 	Probe.mad(Forward, Reach);
-	const auto Mask = Swim.Inertial ? collide::rqtBoth : collide::rqtStatic;
-	const Fvector Down(0.f, -1.f, 0.f);
-	if (!Space.RayPick(Probe, Down, Swim.LedgeHeight + 0.23f, Mask, Hit, this)) return 0.f;
+	if (!Pick(Probe, Down, TopRay, Swim.Inertial ? collide::rqtBoth : collide::rqtStatic)) return 0.f;
+
 	const float Top = Probe.y - Hit.range;
+	const float Rise = Top - Feet.y;
 	const auto* Deck = Hit.IsStatic() ? nullptr : Hit.GetDynamic();
+	if (Rise <= 0.f || Top > Surface + Swim.LedgeHeight) return 0.f;
 	if (!Deck)
 	{
 		if (!StaticLip || Normal(Hit).y < 0.71f) return 0.f;
@@ -148,41 +164,39 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		if (!Holder || Object->getDestroy() || Holder->cast_entity_alive()) return 0.f;
 		auto* Shell = Holder->PPhysicsShell();
 		if (!Shell || !Shell->isActive() || Top < Surface - 0.08f) return 0.f;
+
+		// The root of a hinged deck can be fixed. Take the velocity at the
+		// actual landing point on the moving bone, including its angular term.
 		Shell->get_LinearVel(DeckVelocity);
+		for (u16 I = 0; I < Shell->get_ElementsNumber(); ++I)
+		{
+			auto* Link = Shell->get_ElementByStoreOrder(I);
+			if (Link && Link->isActive() && (Link->m_SelfID == Hit.element || Shell->get_ElementsNumber() == 1))
+			{
+				Link->GetPointVel(DeckVelocity, Fvector(Probe.x, Top, Probe.z));
+				break;
+			}
+		}
 		if (!_valid(DeckVelocity) || std::abs(DeckVelocity.y) > 1.2f || DeckVelocity.square_magnitude() > 9.f)
 			return 0.f;
-		// Avoid a boost over a wall into a second physics object.
 		Fvector Block(Feet.x, Surface, Feet.z);
-		if (Space.RayPick(Block, Forward, Reach, collide::rqtBoth, Hit, this)
-			&& (Hit.IsStatic() || Hit.GetDynamic() != Deck)) return 0.f;
+		if (Pick(Block, Forward, Reach, collide::rqtBoth) && (Hit.IsStatic() || Hit.GetDynamic() != Deck))
+			return 0.f;
 		Fvector Test;
 		Test.mad(Probe, Forward, Radius);
-		if (!Space.RayPick(Test, Down, Swim.LedgeHeight + 0.23f, collide::rqtBoth, Hit, this) ||
-			Hit.IsStatic() || Hit.GetDynamic() != Deck || std::abs(Test.y - Hit.range - Top) > 0.60f * Radius)
+		if (!Pick(Test, Down, TopRay, collide::rqtBoth) || Hit.IsStatic() ||
+			Hit.GetDynamic() != Deck || std::abs(Test.y - Hit.range - Top) > 0.60f * Radius)
 			return 0.f;
 	}
 
 	Fvector Size;
-	character_physics_support()->movement()->Box().getsize(Size);
-	const float Rise = Top - Feet.y;
+	Movement->Box().getsize(Size);
 	Probe.set(Feet.x, Feet.y + Size.y, Feet.z);
-	if (Rise <= 0.f || Top > Surface + Swim.LedgeHeight ||
-		Space.RayPick(Probe, Fvector(0.f, 1.f, 0.f), Rise + 0.2f, collide::rqtBoth, Hit, this))
-	{
-		return 0.f;
-	}
+	if (Pick(Probe, Up, Rise + 0.2f, collide::rqtBoth)) return 0.f;
 	Probe.y = Top + Size.y + 0.2f;
-	if (Space.RayPick(Probe, Forward, Reach, collide::rqtBoth, Hit, this))
-	{
-		return 0.f;
-	}
+	if (Pick(Probe, Forward, Reach, collide::rqtBoth)) return 0.f;
 	Probe.mad(Forward, Reach);
-	if (Space.RayPick(Probe, Fvector(0.f, -1.f, 0.f), Size.y + 0.15f, collide::rqtBoth, Hit, this))
-	{
-		return 0.f;
-	}
-	// Avoid boosting into a doorway that is only clear on its centre line.
-	const Fvector Side(-Forward.z, 0.f, Forward.x);
+	if (Pick(Probe, Down, Size.y + 0.15f, collide::rqtBoth)) return 0.f;
 	for (float Offset : {-0.8f * Radius, 0.8f * Radius})
 	{
 		Fvector Margin;
@@ -192,28 +206,63 @@ float CActor::SwimLedgeRise(const Fvector& Feet, float Surface, const Fvector& I
 		{
 			Fvector SideProbe;
 			SideProbe.mad(Margin, Forward, Reach);
-			SideProbe.y = Surface + Swim.LedgeHeight + 0.05f;
-			if (!Space.RayPick(SideProbe, Down, Swim.LedgeHeight + 0.23f, collide::rqtBoth, Hit, this)
-				|| Hit.IsStatic() || Hit.GetDynamic() != Deck) return 0.f;
+			SideProbe.y = Ceiling;
+			if (!Pick(SideProbe, Down, TopRay, collide::rqtBoth) ||
+				Hit.IsStatic() || Hit.GetDynamic() != Deck) return 0.f;
 			SideTop = SideProbe.y - Hit.range;
 			if (std::abs(SideTop - Top) > 0.60f * std::abs(Offset) || SideTop > Surface + Swim.LedgeHeight)
 				return 0.f;
 		}
 		Margin.y = SideTop + 0.04f;
-		if (Space.RayPick(Margin, Forward, Reach + Radius * 0.6f, collide::rqtBoth, Hit, this))
-		{
+		// The approach side of an inclined grate may be higher than its
+		// landing point. Its own lip is traversable; other hits still block.
+		if (Pick(Margin, Forward, Reach + Radius * 0.6f, collide::rqtBoth) &&
+			(!Deck || Hit.IsStatic() || Hit.GetDynamic() != Deck))
 			return 0.f;
-		}
 		Margin.mad(Forward, Reach);
-		if (Space.RayPick(Margin, Fvector(0.f, 1.f, 0.f), Size.y + 0.18f, collide::rqtBoth, Hit, this) ||
-			(!Deck && (!Space.RayPick(Margin, Down, 0.17f, collide::rqtStatic, Hit, this) || Normal(Hit).y < 0.71f)))
-		{
+		if (Pick(Margin, Up, Size.y + 0.18f, collide::rqtBoth) ||
+			(!Deck && (!Pick(Margin, Down, 0.17f, collide::rqtStatic) || Normal(Hit).y < 0.71f)))
 			return 0.f;
+	}
+
+	if (Held)
+	{
+		auto* Shell = Held->ObjectPPhysicsShell();
+		if (!Shell || !Shell->isActive() || Shell->get_ElementsNumber() != 1) return 0.f;
+		auto* Body = Shell->get_ElementByStoreOrder(0);
+		if (!Body || !Body->isActive() || !Body->numberOfGeoms()) return 0.f;
+		const Fvector Center = Body->mass_Center();
+		float Left, Right, Low, High, Near, Far;
+		Body->get_Extensions(Side, Center.dotproduct(Side), Left, Right);
+		Body->get_Extensions(Up, Center.y, Low, High);
+		Body->get_Extensions(Forward, Center.dotproduct(Forward), Near, Far);
+		if (!_valid(Center) || !(Left < Right && Low < High && Near < Far)) return 0.f;
+		// Reserve the moving cargo envelope for ascent and forward travel.
+		// The lower front may touch the lip before rising past it. Start
+		// the vertical probes on the top face, keeping ODE contacts live.
+		for (float X : {Left, (Left + Right) * 0.5f, Right})
+		{
+			Fvector Lane;
+			Lane.mad(Center, Side, X);
+			for (float Z : {Near, (Near + Far) * 0.5f, Far})
+			{
+				Fvector Roof;
+				Roof.mad(Lane, Forward, Z);
+				Roof.y += High - 0.01f;
+				if (Pick(Roof, Up, Rise + 0.22f, collide::rqtBoth)) return 0.f;
+			}
+			Lane.mad(Forward, Far - 0.01f);
+			for (float Y : {Low, (Low + High) * 0.5f, High + 0.16f})
+			{
+				Lane.y = Center.y + Rise + Y;
+				if (Pick(Lane, Forward, Reach + 0.10f, collide::rqtBoth)) return 0.f;
+			}
 		}
 	}
 #ifdef IXRAY_UNIT_TEST
-	if (Deck && Autotest::Active())
-		Msg("~ [water_deck] boarded candidate rise=%.3f velocity=(%.3f %.3f %.3f)", Rise, VPUSH(DeckVelocity));
+	if (Autotest::Active())
+		Msg("~ [water_deck] boarded candidate rise=%.3f velocity=(%.3f %.3f %.3f) cargo=%d moving=%d",
+			Rise, VPUSH(DeckVelocity), int(Held != nullptr), int(Deck != nullptr));
 #endif
 	return Rise;
 }
@@ -319,7 +368,7 @@ bool CActor::PrepareSwimControl(u32 Wish, float Dt, Fvector& Control)
 		Next.Tuning.Speed *= Factor;
 		Next.Tuning.VerticalSpeed *= Factor;
 		if ((Up || Swim.AutoExit) && !Down && Forward > 0.f && Next.Direction.y >= 0.f &&
-			!Water.HeadWet && LedgeCooldown <= 0.f && !Movement->PHCapture())
+			!Water.HeadWet && LedgeCooldown <= 0.f)
 		{
 			Fvector Motion;
 			Character->GetVelocity(Motion);

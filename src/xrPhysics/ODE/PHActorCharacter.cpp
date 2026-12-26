@@ -5,6 +5,7 @@
 #include "PhysicsCommon.h"
 //#include "GameObject.h"
 #include "IPhysicsShellHolder.h"
+#include "PhysicsShell.h"
 //#include "ai/stalker/ai_stalker.h"
 //#include "Actor.h"
 #include "../../xrEngine/GameMtlLib.h"
@@ -350,7 +351,12 @@ void CPHActorCharacter::InitContact(dContact* c,bool &do_collide,u16 material_id
 					{
 						dReal Bounds[6];
 						dGeomGetAABB(Other, Bounds);
-						const auto Water = WaterPhysics::Query(Fvector(P[0], Bounds[2] + 0.005f, P[2]));
+						auto Water = WaterPhysics::Query(Fvector(P[0], Bounds[2] + 0.005f, P[2]));
+						// A grated lever can be dry at the contact while its connected
+						// guides and floats are still in the water. Also probe directly
+						// below the contact for articulated shells near the waterline.
+						if (!Water.Wet && Data->ph_ref_object->ObjectPPhysicsShell()->get_ElementsNumber() > 1)
+							Water = WaterPhysics::Query(Fvector(P[0], P[1] - 0.55f, P[2]));
 						if (Water.Wet && std::abs(Water.Surface - P[1]) <= 0.55f)
 						{
 							dVector3 Speed;
@@ -591,7 +597,11 @@ bool CPHActorCharacter::ApplySwimControl(float Step)
 	{
 		// A single impulse after clearance checks. The ODE solver handles the
 		// ascent, including any collision that a moving obstacle introduces.
-		const float Speed = std::min(11.f, std::sqrt(2.f * Gravity * (Rise + 0.16f)));
+		// Track the support vertically as well as laterally. Only predict
+		// upward motion for part of the flight; a retreating deck must never
+		// cause the actor to hit the lip before it actually descends.
+		const float Lead = std::clamp(SwimCommand.DeckVelocity.y * 0.22f, 0.f, 0.18f);
+		const float Speed = std::min(11.f, std::sqrt(2.f * Gravity * (Rise + 0.16f + Lead)));
 		const float Delta = std::max(0.f, Speed - Velocity.y);
 		ExitDirection.set(Input.x, 0.f, Input.z);
 		if (Tuning.Classic)

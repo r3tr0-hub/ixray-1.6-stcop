@@ -1,0 +1,128 @@
+-- Fresh Water Lab only. After positioning the player once, the solution is
+-- driven by normal input. Nothing sets a prop transform, velocity or force.
+local function note(fmt,...)
+    log1("[water_puzzle] "..string.format(fmt,...))
+end
+
+local function lab()
+    return level.name()=="water_lab" and level.water_enabled() and db.actor and db.actor:alive()
+end
+
+function start()
+    if not lab() then note("Load Water Lab first.") return end
+    db.actor:set_actor_position(vector():set(4.31,-1.47,5.46))
+    db.actor:set_actor_direction(0)
+    note("Face the drum. Hold jump at the surface, then use and dive.")
+end
+
+local function find(section)
+    for id=0,511 do
+        local obj=level.object_by_id(id)
+        if obj and obj:section()==section then return obj end
+    end
+end
+
+function check()
+    if not lab() then note("FAIL map") return end
+    local barrel,lever=find("wp_lab_barrel"),find("wp_lab_lift")
+    if not barrel or not lever then note("FAIL missing mechanism") return end
+    local id=barrel:id()
+    local use=bind_to_dik(key_bindings.kUSE,0)
+    local fwd=bind_to_dik(key_bindings.kFWD,0)
+    local back=bind_to_dik(key_bindings.kBACK,0)
+    if not use or not fwd or not back or use<0 or fwd<0 or back<0 then note("FAIL bindings") return end
+    start()
+    local held
+    local function move(k)
+        if held~=k then
+            if held then level.release_action(held) end
+            if k then level.press_action(k) end
+            held=k
+        elseif k then level.hold_action(k) end
+    end
+    local function tap()
+        level.press_action(use)
+        level.release_action(use)
+    end
+    local phase,begin,nextlog="aim",time_global(),0
+    local low,high,release_y,on_since,began
+    local function stop(ok,reason)
+        move(nil)
+        if db.actor then
+            db.actor:set_movement_state(1,16,false)
+            db.actor:set_movement_state(1,128,false)
+        end
+        note("%s phase=%s %s",ok and "PASS" or "FAIL",phase,reason)
+        return true
+    end
+    local function change(name,t)
+        phase,began,nextlog=name,t,0
+    end
+    level.add_call(function()
+        local a,t=db.actor,(time_global()-begin)*.001
+        if not a or not a:alive() or t>19 then return stop(false,"timeout or death") end
+        local p,b,tip=a:position(),barrel:position(),lever:bone_position("tip")
+        local eye,state=device().cam_pos,level.water_actor_state()
+        local target=level.get_target_obj()
+        local aimed=target and target:id()==id
+        if t>=nextlog then
+            note("t=%.3f %s state=%d feet=(%.3f %.3f %.3f) eye=%.3f barrel=(%.3f %.3f %.3f) tip=%.3f aim=%d",
+                t,phase,state,p.x,p.y,p.z,eye.y,b.x,b.y,b.z,tip.y,aimed and 1 or 0)
+            nextlog=t+.20
+        end
+        local down=phase=="dive" or phase=="insert" or phase=="clear"
+        local up=phase=="aim" or phase=="acquire" or phase=="surface"
+        a:set_movement_state(1,16,down)
+        a:set_movement_state(1,128,up)
+        if phase=="aim" and t>1.3 and state==3 and aimed and level.get_target_dist()<=2 then
+            low=tip.y
+            if low>-.75 then return stop(false,"use a fresh level with a lowered grate") end
+            note("F pick #%d low=%.4f",id,low)
+            tap()
+            change("acquire",t)
+        elseif phase=="acquire" and t-began>.55 then
+            change("dive",t)
+        elseif phase=="dive" and eye.y< -2.05 then
+            if math.abs(b.y-eye.y)>.48 then return stop(false,"lost before basket") end
+            change("insert",t)
+        elseif phase=="insert" then
+            if b.z<8.72 then move(fwd)
+            else
+                move(nil)
+                if math.abs(b.x-4.31)>.4 or b.y> -1.72 or b.z>9.51 then return stop(false,"outside basket") end
+                release_y=b.y
+                note("F drop #%d y=%.4f z=%.4f",id,b.y,b.z)
+                tap()
+                change("clear",t)
+            end
+        elseif phase=="clear" then
+            if p.z>6.04 then move(back)
+            else
+                move(nil)
+                change("surface",t)
+            end
+        elseif phase=="surface" and state==3 and t-began>2.2 then
+            high=tip.y
+            if high<-.55 or high-low<.55 or b.y-release_y<1.10 or b.z<7.98 or b.z>10.76 then
+                return stop(false,"grate did not rise")
+            end
+            note("rise=%.4f high=%.4f barrel_rise=%.4f",high-low,high,b.y-release_y)
+            change("climb",t)
+        elseif phase=="climb" then
+            if p.z<8.72 then move(fwd)
+            else move(nil) change("ride",t) end
+        elseif phase=="ride" then
+            local top= -.315 + .06 + (p.x-2.38)*(tip.y+.70)/2.69
+            local on=state<=2 and not level.water_head_wet() and math.abs(p.y-top)<.13 and
+                p.x>2.68 and p.x<5.02 and p.z>8.12 and p.z<10.64
+            if on then
+                on_since=on_since or t
+                if t-on_since>1.5 then
+                    return stop(tip.y>low+.30 and b.z>7.95 and b.z<10.8,
+                        string.format("grip, dive, release, lift, board low=%.4f high=%.4f loaded=%.4f stand=%.3f",low,high,tip.y,t-on_since))
+                end
+            else on_since=nil end
+        end
+        return false
+    end,function() end)
+end

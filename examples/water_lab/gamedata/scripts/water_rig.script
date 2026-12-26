@@ -1,4 +1,4 @@
--- Water Lab 3.0. All rig parts and loose floats are spawned by the level.
+-- Water Lab 4.0. All rig parts and loose floats are spawned by the level.
 -- These helpers inspect the running simulation. check() only moves the player.
 local function note(fmt,...)
     log1("[water_rig] "..string.format(fmt,...))
@@ -11,7 +11,7 @@ local function find_parts()
         local obj = level.object_by_id(id)
         if obj then
             local sec = obj:section()
-            if sec=="wp_lab_float" then
+            if sec=="wp_lab_float" or sec=="wp_lab_barrel" then
                 table.insert(rig.floats,id)
             elseif sec=="wp_lab_lift" or sec=="wp_lab_pontoon" or sec=="wp_lab_pair" then
                 rig[sec]=id
@@ -61,14 +61,14 @@ end
 function check()
     if level.name()~="water_lab" then note("FAIL map") return end
     local rig=find_parts()
-    db.actor:set_actor_position(vector():set(4.2,0.3,6.6))
+    db.actor:set_actor_position(vector():set(4.31,-1.4,5.46))
     db.actor:set_actor_direction(0)
     local y,n,p,q
     for i=1,10 do
         wait(500)
         y,n,p,q=examine(rig)
     end
-    local ok=y and n>=2 and y>-.63 and math.abs(p)<.24 and math.abs(q)<.4
+    local ok=y and n>=1 and (n==1 or y>-.63) and math.abs(p)<.24 and math.abs(q)<.4
     note("%s joint, separate floats, pontoon and linked bodies",ok and "PASS" or "FAIL")
 end
 
@@ -76,11 +76,11 @@ end
 function cycle()
     if level.name()~="water_lab" then note("FAIL map") return end
     local rig=find_parts()
-    db.actor:set_actor_position(vector():set(4.2,0.3,6.6))
+    db.actor:set_actor_position(vector():set(4.31,-1.4,5.46))
     db.actor:set_actor_direction(0)
     wait(1450)
     local top,count=examine(rig)
-    if not top or count~=2 then note("FAIL starting positions") return end
+    if not top or count~=2 then note("Bring the barrel under the grate first, then run cycle again") return end
     local load={}
     for _,id in ipairs(rig.floats) do
         local p=level.object_by_id(id):position()

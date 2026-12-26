@@ -41,6 +41,10 @@ void				SetTargetRotation(const Fmatrix& camera_rotation) override;
 void				RotateTarget	(const Fmatrix& delta) override;
 void				SetTargetAngularVelocity(const Fvector& velocity) override;
 bool                WaterCarryAction(EWaterCarryAction action);
+IPhysicsShellHolder* WaterCarryTarget() const;
+bool                WaterCarryState(Fmatrix& relative) const;
+bool                RestoreWaterCarry(const Fmatrix& relative);
+
 
 virtual	void				Release		() override;
 virtual	void				RemoveConnection(IPhysicsShellHolder* O) override;
@@ -107,7 +111,14 @@ private:
 			bool BeginWaterCarry(CPHElement& element);
 			void UpdateWaterCarry(CPHElement& element, dReal step);
 			bool SupportsActor(CPHElement& element) const;
+			void EndWaterCarry(const char* reason);
+			const char* m_waterReleaseReason = "external";
 			float m_waterBlockedTime = 0.f;
+			float m_waterLagTime = 0.f;
+			float m_waterError = 0.f;
+			float m_waterAge = 0.f;
+			Fvector m_waterLastTarget{0.f, 0.f, 0.f};
+			Fvector m_waterTargetVelocity{0.f, 0.f, 0.f};
 			bool m_waterThrowPending = false;
 			void DisableShellCollisions();
 			void RestoreShellCollisions();

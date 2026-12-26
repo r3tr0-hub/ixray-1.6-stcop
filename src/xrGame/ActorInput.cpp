@@ -145,6 +145,9 @@ void CActor::IR_OnKeyboardPress(int dik)
 		}
 	}
 
+	if (bind == kUSE)
+		PendingWaterHand = {}; // Manual input takes priority over a pending load.
+
 	// Consume a carry command before the weapon event and inventory dispatch.
 	// In particular dropping a prop must not use a switch or pick up an item
 	// behind it with the same press. Normal inventory/drag captures fall through.
@@ -1898,6 +1901,102 @@ static bool WaterCarryHasPassenger(CActor& actor, CPhysicsShellHolder& prop)
 		}
 	}
 	return false;
+}
+
+// The saved object can arrive after the actor. Resolve it by ID every time,
+// on the frame thread, with a live camera and outside the ODE integration.
+void CActor::RestoreWaterHand()
+{
+	auto& Hand = PendingWaterHand;
+	if (Hand.Id == u16(-1))
+		return;
+
+	const auto Cancel = [&](const char* Reason)
+	{
+		Msg("* Water: hand #%u discarded (%s)", u32(Hand.Id), Reason);
+		Hand = {};
+	};
+	if (!IsGameTypeSingle() || getDestroy() || m_holder || !g_Alive() || Level().IsDemoPlay())
+		return Cancel("actor unavailable");
+	if (!Ready() || this != Level().CurrentControlEntity() || this != Level().CurrentViewEntity())
+		return;
+
+	// Save loading can occupy several wall-clock seconds inside a single
+	// frame. Count fixed physics steps, not elapsed loading-screen time.
+	auto* World = physics_world();
+	if (!World || World->Processing())
+		return;
+	const u32 Step = static_cast<u32>(World->StepsNum()) + 1u;
+	if (!WaterHandWaitStart || Step < WaterHandWaitStart)
+		WaterHandWaitStart = Step;
+	const bool Expired = Step - WaterHandWaitStart > World->CalcNumSteps(2500);
+	if (!getEnabled() || !WaterPhysics::Enabled() || !character_physics_support() ||
+		!_valid(Device.vCameraPosition) || !_valid(Device.vCameraDirection) ||
+		Device.vCameraPosition.distance_to_sqr(Position()) > 4.f * 4.f)
+	{
+		if (Expired) Cancel("camera or actor timeout");
+		return;
+	}
+	auto* Movement = character_physics_support()->movement();
+	if (!Movement || !Movement->CharacterExist())
+	{
+		if (Expired) Cancel("movement timeout");
+		return;
+	}
+	if (Movement->PHCapture() || m_use_disabled)
+		return Cancel("busy");
+
+	auto* Obj = Level().Objects.net_Find(Hand.Id);
+	if (!Obj)
+	{
+		if (Expired) Cancel("object timeout");
+		return;
+	}
+	auto* Prop = Obj->cast_physics_shell_holder();
+	if (!Prop || Prop->ID() != Hand.Id || Prop->H_Parent() || Prop->getDestroy() ||
+		Prop->cast_inventory_item() || Prop->cast_entity_alive() ||
+		!Prop->cName().size() || !Prop->cNameSect().size() ||
+		crc32(*Prop->cName(), Prop->cName().size()) != Hand.Name ||
+		crc32(*Prop->cNameSect(), Prop->cNameSect().size()) != Hand.Section ||
+		!pSettings->read_if_exists<bool>(Prop->cNameSect(), "water_carry", false))
+		return Cancel("wrong or ineligible object");
+	auto* Shell = Prop->PPhysicsShell();
+	if (!Shell || !Shell->isActive() || !Shell->get_ElementsNumber())
+	{
+		if (Expired) Cancel("shell timeout");
+		return;
+	}
+	if (Shell->get_ElementsNumber() != 1 || WaterCarryHasPassenger(*this, *Prop))
+		return Cancel("occupied or invalid body");
+
+	auto* Body = Shell->get_ElementByStoreOrder(0);
+	const Fvector Center = Body->mass_Center();
+	if (!_valid(Center) || Center.distance_to_sqr(Position()) > 4.f * 4.f)
+		return Cancel("out of reach");
+	Fvector ToProp;
+	ToProp.sub(Center, Device.vCameraPosition);
+	if (ToProp.square_magnitude() > 2.5f * 2.5f || ToProp.dotproduct(Device.vCameraDirection) < 0.f)
+	{
+		if (Expired) Cancel("out of reach or behind view");
+		return; // The first frame can still have the loading camera.
+	}
+
+	Fvector Right = Hand.Right, Forward, Up;
+	Right.normalize();
+	Forward.crossproduct(Right, Hand.Up).normalize();
+	Up.crossproduct(Forward, Right);
+	Fmatrix Rotation;
+	Rotation.set(Right, Up, Forward, Fvector().set(0.f, 0.f, 0.f));
+	Movement->PHCaptureObject(Prop, static_cast<u16>(BI_NONE));
+	auto* Capture = Movement->PHCapture();
+	if (!Capture || phcapture_water_target(Capture) != Prop || !phcapture_water_restore(Capture, Rotation))
+	{
+		if (Capture && phcapture_water_target(Capture))
+			Movement->PHReleaseObject();
+		return Cancel("capture rejected");
+	}
+	Msg("* Water: restored hand #%u (%s), right=(%.3f %.3f %.3f)", u32(Hand.Id), *Prop->cNameSect(), VPUSH(Right));
+	Hand = {};
 }
 
 void CActor::ActorUse()

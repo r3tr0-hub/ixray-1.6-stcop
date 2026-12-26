@@ -174,7 +174,11 @@ static void TestLab(const char* Path)
 	};
 	Require(At(-10.8f, -.05f, 0) && !At(-10.8f, -.2f, 0), "lab shallow bank");
 	Require(At(1, -3, 1) && At(1, -3, 1)->FlowZ == 1.3f && !At(1, -5, 1), "dry tunnel below current");
-	Require(At(4, -3, 5) && !At(4, -1.2f, 5) && At(4, -.8f, 5), "swim under or over roof");
+	Require(At(4, -3, 4) && !At(4, -1.2f, 4) && At(4, -.8f, 4), "swim under or over roof");
+	for (const float z : {5.f, 5.46f, 6.71f, 7.65f, 8.72f})
+		for (const float x : {4.04f, 4.31f, 4.58f})
+			for (const float y : {-.1f, -1.2f, -2.4f, -3.95f})
+				Require(At(x, y, z), "unobstructed barrel dive and insertion");
 	Require(!At(6, -2, 10) && At(6, -.1f, 6), "wet stair cutouts");
 	Require(!At(10, 0, 0) && At(13, 1, 1) && !At(13, 1.4f, 1), "separate raised pool");
 	std::puts("PASS: water_lab levels, masks, skin coverage and current.");

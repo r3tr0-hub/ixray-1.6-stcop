@@ -22,6 +22,12 @@ water_drag = 1.65
 water_angular_drag = 1.8
 water_carry = true
 
+; Independent sealed drum, 0.54 m across and 0.58 m high.
+[wp_lab_barrel]:wp_lab_float
+$spawn = "water_lab\rescue barrel"
+visual = water_lab\barrel.ogf
+water_displacement = 0.125
+
 [wp_lab_pair]:physic_object
 $spawn = "water_lab\articulated raft"
 visual = water_lab\pair.ogf

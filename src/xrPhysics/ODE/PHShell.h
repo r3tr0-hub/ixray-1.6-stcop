@@ -62,6 +62,7 @@ protected:
 	dSpaceID			    m_space;
 public:
 	Fmatrix					m_object_in_root;
+	const WaterDisplacement::AppliedLoad* WaterLoad(const CPHElement* element) const;
 	CPHShell								();
 	virtual	~CPHShell						() override;
 	virtual	void			applyImpulseTrace		(const Fvector& pos, const Fvector& dir, float val,const u16 id) override;

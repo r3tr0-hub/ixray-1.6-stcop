@@ -1,0 +1,150 @@
+-- Single-use scenario. Use an isolated fresh deep-Zaton game.
+-- Press Use once at the bottom, swim up, board a free pontoon and
+-- demonstrate that the same object is still held by turning it on deck.
+local started
+local function note(format, ...)
+    log1("[water_deck_qa] "..string.format(format, ...))
+end
+
+local function distance(dx,dz)
+    return math.sqrt(dx*dx+dz*dz)
+end
+
+function check()
+    local key = bind_to_dik(key_bindings.kFWD, 0)
+    local use = bind_to_dik(key_bindings.kUSE, 0)
+    local rotate = bind_to_dik(key_bindings.kWPN_RELOAD, 0)
+    if started or level.name()~="zaton" or not level.water_enabled() or
+        not system_ini():section_exist("wp_lab_pontoon") or not system_ini():section_exist("wp_lab_float") or
+        not key or key<0 or not use or use<0 or not rotate or rotate<0 then
+        note("FAIL check fresh deep-Zaton game and key bindings")
+        return
+    end
+    started=true
+    local run={start=time_global(), next=0, spin=0}
+    local function stop(ok, reason)
+        if run.down then level.release_action(key) end
+        local a=db.actor
+        if a and a:alive() then
+            a:set_movement_state(1,16,false)
+            a:set_movement_state(1,128,false)
+        end
+        run.done=true
+        note("%s %s",ok and "PASS" or "FAIL",reason)
+        return true
+    end
+    local function tap(k)
+        level.press_action(k)
+        level.release_action(k)
+    end
+    note("BEGIN swim with loose float, board, coast and rotate")
+    RegisterScriptCallback("actor_on_update", function()
+        local a=db.actor
+        if run.done or not a or not a:alive() then return end
+        if not run.placed then
+            a:set_actor_position(vector():set(-268,-6.8,110))
+            a:set_actor_direction(0)
+            run.placed=true
+        elseif not run.cargo and level.water_head_wet() and device().cam_pos.y < -9.50 then
+            local p,d=device().cam_pos,device().cam_dir
+            if not run.y or math.abs(run.y-p.y)>.02 then
+                run.y,run.rest=p.y,time_global()
+                return
+            end
+            if time_global()-run.rest<140 then return end
+            local ent=alife():create("wp_lab_float",vector():set(p.x+1.25*d.x,p.y-.18+1.25*d.y,p.z+1.25*d.z),
+                a:level_vertex_id(),a:game_vertex_id())
+            if not ent then stop(false,"float spawn") return end
+            run.cargo=ent.id
+        elseif run.taken and not run.deck then
+            local p=a:position()
+            local ent=alife():create("wp_lab_pontoon",vector():set(p.x,-6.94,p.z+3.45),
+                a:level_vertex_id(),a:game_vertex_id())
+            if not ent then stop(false,"pontoon spawn") return end
+            run.deck=ent.id
+        end
+    end)
+    level.add_call(function()
+        if run.done then return true end
+        local a,t=db.actor,(time_global()-run.start)*.001
+        if not a or not a:alive() or t>15 then return stop(false,"timeout or death") end
+        if not run.placed then return false end
+        local state=level.water_actor_state()
+        local dive=not run.taken or t-run.taken<.7
+        a:set_movement_state(1,16,dive)
+        a:set_movement_state(1,128,not dive and not run.walk and (state==3 or state==4))
+        local box=run.cargo and level.object_by_id(run.cargo)
+        local cargo=box and box:get_physics_shell()
+        if not cargo then return false end
+        local p,b,eye=a:position(),box:position(),device().cam_pos
+        if not run.taken then
+            local target=level.get_target_obj()
+            if target and target:id()==run.cargo and level.get_target_dist()<=2 and level.water_head_wet() then
+                note("F once #%d depth=%.3f",run.cargo,-7.2-b.y)
+                tap(use)
+                run.taken=t
+            end
+            return false
+        end
+        local obj=run.deck and level.object_by_id(run.deck)
+        local shell=obj and obj:get_physics_shell()
+        if not shell then return false end
+        local q=obj:position()
+        if not run.online then
+            if shell:get_elements_number()<1 then return false end
+            run.online=t
+            -- Wake the sleeping ALife shell once, exactly as water_lab.pontoon().
+            local e=shell:get_element_by_order(0)
+            e:apply_force(0,-e:get_mass()*5,0)
+        end
+        local dx,dy,dz=p.x-q.x,p.y-q.y,p.z-q.z
+        if t>=run.next then
+            note("t=%.3f state=%d feet=%.3f,%.3f,%.3f deck=%.3f,%.3f,%.3f float=%.3f,%.3f,%.3f eye_y=%.3f",
+                t,state,p.x,p.y,p.z,q.x,q.y,q.z,b.x,b.y,b.z,eye.y)
+            run.next=t+.20
+        end
+        if not run.walk and t-run.online>2.65 and state==3 and math.abs(q.y+7.2)<.20 then
+            if math.abs(b.y-eye.y)>.48 then return stop(false,"float lost before edge") end
+            run.walk,run.down=t,true
+            a:set_movement_state(1,128,false)
+            level.press_action(key)
+        end
+        if run.down then
+            if dz<-.55 then level.hold_action(key)
+            else
+                run.down=false
+                level.release_action(key)
+            end
+        end
+        local on=run.walk and not run.down and state<=2 and not level.water_head_wet() and
+            math.abs(dx)<1.17 and math.abs(dz)<1.17 and math.abs(dy-.18)<.12
+        if not on then
+            if run.turn then return stop(false,"departed during rotation") end
+            run.boarded=nil
+            return false
+        end
+        if not run.boarded then
+            run.boarded,run.px,run.pz,run.qx,run.qz=t,p.x,p.z,q.x,q.z
+        elseif t-run.boarded>2 then
+            if not run.turn then
+                run.deck_d=distance(q.x-run.qx,q.z-run.qz)
+                run.drift=distance(p.x-run.px,p.z-run.pz)
+                run.slip=distance(p.x-run.px-q.x+run.qx,p.z-run.pz-q.z+run.qz)
+                note("ride seconds=%.3f deck=%.4f player=%.4f slip=%.4f",t-run.boarded,run.deck_d,run.drift,run.slip)
+                run.turn=t
+                tap(rotate)
+            else
+                local spin=vector():set(0,0,0)
+                cargo:get_angular_vel(spin)
+                run.spin=math.max(run.spin,math.abs(spin.y))
+                if t-run.turn>.75 then
+                    local reach=distance(b.x-eye.x,b.z-eye.z)
+                    return stop(run.deck_d>.08 and run.drift>.06 and run.slip<.42 and
+                        math.abs(b.y-eye.y)<.4 and reach>.65 and reach<1.6 and run.spin>.45,
+                        string.format("grip #%d on moving deck reach=%.3f spin=%.3f",run.cargo,reach,run.spin))
+                end
+            end
+        end
+        return false
+    end,function() end)
+end

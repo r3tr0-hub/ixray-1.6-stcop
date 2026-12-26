@@ -19,8 +19,9 @@ inline float FreeHeaveArea(dBodyID Body, float Area, float Gravity)
 
 // A displacement moment is evaluated about a nearby reference point to retain
 // precision on large levels. Only the final force application needs world space.
-inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Step)
+inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Step, AppliedLoad* Applied = nullptr)
 {
+	if (Applied) *Applied = {};
 	if (!Body || !dBodyIsEnabled(Body) || !dBodyGetGravityMode(Body) || !(Result.Fraction > 0.f) || !(Step > 0.f))
 	{
 		return false;
@@ -53,6 +54,22 @@ inline bool Apply(dBodyID Body, const Response& Result, Vector Origin, float Ste
 	dBodyAddForceAtPos(Body, 0.f, Result.Lift, 0.f, At.X, At.Y, At.Z);
 	dBodyAddForce(Body, Result.Drag.X, Result.Drag.Y, Result.Drag.Z);
 	dBodyAddTorque(Body, Torque.X, Torque.Y, Torque.Z);
+	if (Applied)
+	{
+		const Vector Lift{0.f, Result.Lift, 0.f};
+		Applied->Force = Result.Drag + Lift;
+		Applied->Torque = Torque + (At - FromODE(dBodyGetPosition(Body))).Cross(Lift);
+	}
 	return true;
+}
+
+// The grip supplies a reaction only to the water solver's own load. Leave
+// collision constraints, gravity, explosions and other applied forces alone.
+// Called only after the release/throw checks, so a freed body immediately
+// receives its full buoyancy and drag, even on the release step.
+inline void BalanceWaterLoad(dBodyID Body, const AppliedLoad& Applied)
+{
+	dBodyAddForce(Body, -Applied.Force.X, -Applied.Force.Y, -Applied.Force.Z);
+	dBodyAddTorque(Body, -Applied.Torque.X, -Applied.Torque.Y, -Applied.Torque.Z);
 }
 } // namespace WaterDisplacement

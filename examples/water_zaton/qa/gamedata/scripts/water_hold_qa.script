@@ -1,0 +1,96 @@
+-- Single-use isolated campaign regression. One real pickup, no controller overrides.
+-- Run from a fresh deep-Zaton game, e.g. run_string water_hold_qa.check(1,1).
+-- The same pickup, rise and dive timings reproduced a drop on stock 3.0.
+local function note(fmt,...) log1("[water_hold] "..string.format(fmt,...)) end
+function check(n,mode)
+    n,mode=n or 1,mode or 1
+    local sec=({"wp_lab_float","wp_lab_case","wp_lab_neutral","wp_lab_steel","wp_lab_barrel"})[n]
+    if level.name()~="zaton" or not sec then note("FAIL bad level or item") return end
+    local key = bind_to_dik(key_bindings.kUSE, 0)
+    local run={start=time_global(),next=0}
+    local function use()
+        level.press_action(key)
+        level.release_action(key)
+    end
+    local function stop(reason)
+        if db.actor then
+            db.actor:set_movement_state(1,16,false)
+            db.actor:set_movement_state(1,128,false)
+        end
+        run.done=true
+        note("%s", reason:sub(1,4)=="PASS" and reason or "FAIL "..reason)
+        return true
+    end
+    RegisterScriptCallback("actor_on_update",function()
+        if run.done then return end
+        local a=db.actor
+        if not a or not a:alive() then return end
+        if not run.placed then
+            a:set_actor_position(vector():set(-268,-6.8,110))
+            a:set_actor_direction(0)
+            run.placed=true
+            note("BEGIN %s mode=%d",sec,mode)
+        elseif not run.id and level.water_head_wet() and device().cam_pos.y < -9.50 then
+            local p,d=device().cam_pos,device().cam_dir
+            if not run.bottom_y or math.abs(run.bottom_y-p.y)>0.02 then
+                run.bottom_y,run.bottom_since=p.y,time_global()
+                return
+            end
+            if time_global()-run.bottom_since<140 then return end
+            local spawn=vector():set(p.x+1.25*d.x,p.y-.18+1.25*d.y,p.z+1.25*d.z)
+            local ent=alife():create(sec,spawn,a:level_vertex_id(),a:game_vertex_id())
+            if not ent then stop("spawn") return end
+            run.id=ent.id
+        end
+    end)
+    level.add_call(function()
+        if run.done then return true end
+        local a,t=db.actor,(time_global()-run.start)*0.001
+        if not a or not a:alive() or t>15 then return stop("timeout") end
+        if not run.placed then return false end
+        local dt=run.taken and t-run.taken or -1
+        local phase="bottom"
+        if dt<0 then phase="aim"
+        elseif dt<2.8 then phase="still"
+        elseif dt<4.6 then phase="rise"
+        elseif dt<7.7 then phase="dive"
+        else phase="end" end
+        a:set_movement_state(1,16,phase~="rise" and not (mode==2 and phase=="dive"))
+        a:set_movement_state(1,128,phase=="rise")
+        local obj=run.id and level.object_by_id(run.id)
+        if not obj or not obj:get_physics_shell() then return false end
+        local p,d,q=device().cam_pos,device().cam_dir,obj:position()
+        if dt>=1.2 and dt<2.7 then
+            run.count=(run.count or 0)+1
+            run.bias=(run.bias or 0)+q.y-p.y+.11
+        elseif phase=="rise" and p.y> -7.12 then
+            run.surfaced=true
+        elseif phase=="dive" then
+            run.lag=math.max(run.lag or 0, math.abs(q.y-p.y+.11))
+            if p.y< -9.45 then run.bottom=true end
+        end
+        if t>=run.next then
+            note("t=%.3f dt=%.3f %s eye=%.4f,%.4f,%.4f dir=%.4f,%.4f,%.4f pos=%.4f,%.4f,%.4f",t,dt,phase,p.x,p.y,p.z,d.x,d.y,d.z,q.x,q.y,q.z)
+            run.next=t+.025
+        end
+        if not run.taken then
+            local target=level.get_target_obj()
+            if target and target:id()==run.id and level.get_target_dist()<=2 and level.water_head_wet() then
+                run.taken=t
+                note("F down once t=%.3f range=%.3f",t,level.get_target_dist())
+                use()
+            end
+        elseif dt>=7.7 then
+            local centered=n==1 or n==5
+            local bias=(run.bias or 0)/math.max(1,run.count or 0)
+            local target=level.get_target_obj()
+            local reach=math.sqrt((q.x-p.x)^2+(q.z-p.z)^2)
+            local ok=run.surfaced and run.bottom and run.lag and run.lag<.65 and run.count
+                and (not centered or math.abs(bias)<.04) and reach>.7 and reach<1.6
+                and target and target:id()==run.id and math.abs(q.y-p.y+.11)<.25
+            return stop(string.format("%s single F subject=%s rest_offset=%.5f peak_vertical_lag=%.4f final_y=%.4f reach=%.4f",
+                ok and "PASS" or "check grip",sec,bias,run.lag or -1,q.y,reach))
+        end
+        return false
+    end,function() end)
+end

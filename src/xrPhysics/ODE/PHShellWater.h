@@ -20,6 +20,8 @@ struct ElementSample
 // Retain per-link entry state, but never dereference last step's elements.
 struct ShellState
 {
+	AppliedLoad SingleBodyLoad;
+	u64 AppliedStep = 0;
 	xr_vector<ElementSample> Bodies;
 	xr_vector<Shape> Shapes;
 	xr_vector<Shape> Overlap;

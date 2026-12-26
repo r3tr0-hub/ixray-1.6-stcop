@@ -2019,6 +2019,9 @@ void CActor::UpdateCL()
 		UpdatePlayerView();
 	}
 
+	if (PendingWaterHand.Id != u16(-1))
+		RestoreWaterHand();
+
 	m_snd_noise -= 0.3f*Device.fTimeDelta;
 
 	inherited::UpdateCL();

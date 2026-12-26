@@ -145,6 +145,7 @@ void ShellState::Transition(bool NowWet, float Step)
 static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vector Origin, float Radius, float Step)
 {
 	Cache.Bodies.resize(Elements.size());
+	Cache.AppliedStep = 0;
 	Cache.Shapes.clear();
 	const auto* Holder = Elements.front()->PhysicsRefObject();
 	if (Cache.Owner != Holder)
@@ -228,10 +229,13 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 			FreeHeaveArea(Body, Entry.Footprint, Gravity));
 		const float Impact = WaterDisplacement::Entry(Result, Velocity, Entry.Footprint, State.DisplacedMass / State.Wet,
 			Mass, Step, Cache.Options.Drag, Entering);
-		if (!Apply(Body, Result, Origin, Step))
+		if (!Apply(Body, Result, Origin, Step, Elements.size() == 1 ? &Cache.SingleBodyLoad : nullptr))
 		{
 			continue;
 		}
+
+		if (Elements.size() == 1)
+			Cache.AppliedStep = inl_ph_world().StepsNum();
 
 		// Native sleep thresholds otherwise stop slow free drift of objects
 		// whose density is very close to that of the surrounding liquid.
@@ -269,6 +273,16 @@ static void UpdateShell(ShellState& Cache, const ELEMENT_STORAGE& Elements, Vect
 	}
 }
 } // namespace WaterDisplacement
+
+// CPHWorld runs shell PhTune before CPHCapture::PhTune. A sleeping shell
+// or a dry step may skip the solve; never replay a previous step's forces.
+const WaterDisplacement::AppliedLoad* CPHShell::WaterLoad(const CPHElement* element) const
+{
+	if (!WaterState || !WaterState->AppliedStep || WaterState->AppliedStep != inl_ph_world().StepsNum() ||
+		WaterState->Bodies.size() != 1 || WaterState->Bodies.front().Element != element)
+		return nullptr;
+	return &WaterState->SingleBodyLoad;
+}
 
 void CPHShell::TuneWater(float Step)
 {

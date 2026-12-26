@@ -400,7 +400,8 @@ void CPHCapture::Release()
 	CPHElement* elem = static_cast<CPHElement*>(m_taget_element);
 
 	if (m_water_carry)
-		Msg("* Water: released carried object");
+		Msg("* Water: released carried object reason=%s age=%.3f lag=%.3f blocked=%.3f",
+			m_waterReleaseReason, m_waterAge, m_waterError, m_waterBlockedTime);
 	if (!m_water_carry && elem && elem->get_body() && m_taget_object && !m_taget_object->ObjectGetDestroy() &&
 		m_taget_object->ObjectPPhysicsShell() && m_taget_object->ObjectPPhysicsShell()->isActive())
 	{

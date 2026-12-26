@@ -226,7 +226,7 @@ bool ESceneWaterTool::LoadStream(IReader& Input)
 	constexpr const char* Visuals[] = {
 		"dynamics\\box\\box_wood_01", "dynamics\\fence\\wooden_board_01_2m", "dynamics\\balon\\bochka_close_1", "dynamics\\box\\box_metall_01",
 		"dynamics\\scene_objects\\hospital\\hospital_wooden_board_01", "dynamics\\box\\box_metall_01", "dynamics\\box\\box_metall_01",
-		"water_lab\\pontoon", "water_lab\\lift", "water_lab\\float", "water_lab\\pair"
+		"water_lab\\pontoon", "water_lab\\lift", "water_lab\\float", "water_lab\\pair", "water_lab\\barrel"
 	};
 	xr_vector<xr_unique_ptr<CSpawnPoint>> Objects;
 	for (u32 I = 0; I < Count; ++I)
@@ -245,7 +245,7 @@ bool ESceneWaterTool::LoadStream(IReader& Input)
 		}
 		constexpr const char* Sections[] = {"water_lab_actor", "graph_point", "physic_object", "physic_object", "physic_object",
 										   "physic_object", "wp_demo_raft", "wp_demo_load", "wp_demo_case",
-										   "wp_lab_pontoon", "wp_lab_lift", "wp_lab_float", "wp_lab_pair"};
+										   "wp_lab_pontoon", "wp_lab_lift", "wp_lab_float", "wp_lab_pair", "wp_lab_barrel"};
 		static_assert(std::size(Sections) == std::size(Visuals) + 2);
 		const char* Section = Sections[Kind];
 		string64 Name;

@@ -189,20 +189,21 @@ def geometry():
     lab.zwall(-4,0,2.5,-4.2,-4,-1)
 
     # Submerged swim-through arch. Subtract the actual solids with dry masks.
+    # Keep the dive from the loose barrel to the basket clear.
     for x in (2.5,5):
-        lab.xwall(x,2,7,-4,-1.3,-1,"metal")
-        lab.xwall(x+.25,2,7,-4,-1.3,1,"metal")
-        for z,n in [(2,-1),(7,1)]:
+        lab.xwall(x,2,4.7,-4,-1.3,-1,"metal")
+        lab.xwall(x+.25,2,4.7,-4,-1.3,1,"metal")
+        for z,n in [(2,-1),(4.7,1)]:
             lab.zwall(z,x,x+.25,-4,-1.3,n,"metal")
-        pool(x,x+.25,2,7,-4,-1.3,4,dry=True)
+        pool(x,x+.25,2,4.7,-4,-1.3,4,dry=True)
     # Leave only the exposed underside of the roof between the piers.
-    lab.top(2.5,5.25,2,7,-1.05,"metal")
-    lab.top(5,2.75,2,7,-1.3,"metal")
-    lab.xwall(2.5,2,7,-1.3,-1.05,-1,"metal")
-    lab.xwall(5.25,2,7,-1.3,-1.05,1,"metal")
-    for z,n in [(2,-1),(7,1)]:
+    lab.top(2.5,5.25,2,4.7,-1.05,"metal")
+    lab.top(5,2.75,2,4.7,-1.3,"metal")
+    lab.xwall(2.5,2,4.7,-1.3,-1.05,-1,"metal")
+    lab.xwall(5.25,2,4.7,-1.3,-1.05,1,"metal")
+    for z,n in [(2,-1),(4.7,1)]:
         lab.zwall(z,2.5,5.25,-1.3,-1.05,n,"metal")
-    pool(2.5,5.25,2,7,-1.3,-1.05,4,dry=True)
+    pool(2.5,5.25,2,4.7,-1.3,-1.05,4,dry=True)
 
     def stairs(x,x1,z,start,n,step,rise,wet_height):
         for i in range(n):
@@ -289,10 +290,10 @@ def water_part(volumes, stress):
              (6,-6.18,.03,9.17,math.pi/2,10), (7,-7,.16,8,0,15), (8,-8.7,.32,8,0,15),
              # The pontoon and two articulated sections are outside the shore test lane.
              (9,-4.75,.15,4.35,0,185), (12,-4.6,.12,-2.62,0,64),
-             # Anchored joint, two independent submerged floats, two spares.
+             # Anchored joint, one submerged float, one free barrel, two spare floats.
              (10,2.38,-.315,9.38,0,306),
-             (11,4.31,-2.19,8.78,0,20), (11,4.31,-2.19,9.96,0,20),
-             (11,3.54,.18,7.36,0,20), (11,4.64,.18,7.36,0,20)]
+             (13,4.31,.24,6.71,0,20), (11,4.31,-2.19,10.05,0,20),
+             (11,2.52,.18,6.57,0,20), (11,6.00,.18,6.57,0,20)]
     for i in range(stress):
         props.append((2,-4.5+(i%6)*1.2, .8+(i//60)*1.4,-2+(i//6%10)*1.3,0,250))
     seeds = pack("II",1,len(props)) + b"".join(pack("I5f",*p) for p in props)
@@ -442,7 +443,7 @@ def minimap(path):
                 c = (int(79-depth*46)<<16) + (int(165-depth*61)<<8) + int(177-depth*48)
                 if -1 < x < 2 and -3 < z < 11:
                     c = 0x2d99a3 if z%3 > abs(x-.5) else 0x2a8799
-                if 2.5 < x < 5.25 and 2 < z < 7:
+                if 2.5 < x < 5.25 and 2 < z < 4.7:
                     c = 0x435969
                 if 5.5 < x < 7.9 and 3.2 < z:
                     c = 0x8e9a98 if z%.8<.4 else 0x71858a

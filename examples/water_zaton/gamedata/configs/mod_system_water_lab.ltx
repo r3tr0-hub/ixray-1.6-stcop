@@ -1,28 +1,34 @@
 ; Manual CoP water lab. Dedicated sections keep the original items unchanged.
 ; Plain physic objects keep the drop rig intact after impacts.
 [wp_lab_wood]:box_wood_01
+$spawn = "water_lab\wooden box"
 class = O_PHYS_S
 water_displacement = 0.200000
 
 [wp_lab_drum]:bochka_close_1
+$spawn = "water_lab\closed drum"
 class = O_PHYS_S
 water_displacement = 0.240000
 
 [wp_lab_steel]:box_metall_01
+$spawn = "water_lab\steel ballast"
 class = O_PHYS_S
 water_displacement = 0.003000
 water_carry = true
 
 [wp_lab_neutral]:box_metall_01
+$spawn = "water_lab\neutral ballast"
 class = O_PHYS_S
 water_displacement = 0.014985
 water_carry = true
 
 [wp_lab_raft]:physic_object
+$spawn = "water_lab\load raft"
 visual = dynamics\scene_objects\hospital\hospital_wooden_board_01.ogf
 water_displacement = 0.042
 water_drag = 3
 water_angular_drag = 3
 
 [wp_lab_case]:wp_lab_steel
+$spawn = "water_lab\sealed case"
 water_displacement = 0.022

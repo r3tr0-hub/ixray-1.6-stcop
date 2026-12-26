@@ -118,7 +118,8 @@ void GeometryTests()
 	Require(Impact.Drag.Y > 0.f && Impact.Drag.Y * 0.05f <= 180.f && (Impact.Lift - Gravity) * 0.05f <= 8.001f, "bounded impact");
 }
 
-Response ApplyShape(dBodyID Body, Shape& Form, float Mass, float Dt, Vector Flow, Properties Props = {}, bool Hit = false)
+Response ApplyShape(dBodyID Body, Shape& Form, float Mass, float Dt, Vector Flow, Properties Props = {}, bool Hit = false,
+	AppliedLoad* Applied = nullptr)
 {
 	const Vector Origin = FromODE(dBodyGetPosition(Body));
 	const dReal* Rotation = dBodyGetRotation(Body);
@@ -133,7 +134,7 @@ Response ApplyShape(dBodyID Body, Shape& Form, float Mass, float Dt, Vector Flow
 		FreeHeaveArea(Body, Form.Footprint(), Gravity));
 	if (Hit && State.Wet > 0.f)
 		Entry(Result, Velocity, Form.Footprint(), 1000.f, Mass, Dt, Props.Drag, true);
-	Apply(Body, Result, Origin, Dt);
+	Apply(Body, Result, Origin, Dt, Applied);
 	return Result;
 }
 
@@ -209,19 +210,115 @@ void EntryAndCarryTests()
 		Scene Case(Make(Geometry::Box, 0.22f, 0.1f, 0.125f), 15.f, 0.3f);
 		for (int I = 0; I < int(2.f / Dt); ++I)
 		{
+			AppliedLoad Fluid;
+			ApplyShape(Case.Body, Case.Form, Case.Mass, Dt, {}, {}, false, &Fluid);
+			BalanceWaterLoad(Case.Body, Fluid);
 			const Vector F = CarryAcceleration(Vector{0, -1.5f, 0} - FromODE(dBodyGetPosition(Case.Body)),
 				FromODE(dBodyGetLinearVel(Case.Body)), Gravity, Dt) * Case.Mass;
 			Require(F.LengthSquared() <= 1501.f * 1501.f, "carry bounded acceleration");
 			dBodyAddForce(Case.Body, F.X, F.Y, F.Z);
-			Case.Step(Dt);
+			dWorldStep(Case.World, Dt);
 		}
 		const float Held = dBodyGetPosition(Case.Body)[1];
 		Response Released;
 		for (int I = 0; I < int(8.f / Dt); ++I)
 			Released = Case.Step(Dt);
 		std::printf("Carry %.3f s, held center y=%.4f, released fraction %.6f\n", Dt, Held, Released.Fraction);
-		Require(Held < -1.25f && Held > -1.6f && std::abs(Released.Fraction - 15.f / 22.f) < 0.002f,
+		Require(std::abs(Held + 1.5f) < 0.003f && std::abs(Released.Fraction - 15.f / 22.f) < 0.002f,
 			"submerged carry and buoyant recovery");
+	}
+}
+
+// Model the hand path rather than moving the held body. Use the same single
+// body, 90 L displacement, 20 kg mass, box size and resistance as wp_lab_float.
+void CarryDiveTests()
+{
+	Properties Props;
+	Props.Displacement = 0.090f;
+	Props.Drag = 1.65f;
+	Props.AngularDrag = 1.8f;
+	const auto Box = Make(Geometry::Box, 0.24f, 0.23f, 0.27f);
+	{
+		// An unrelated load must survive compensation of lift, drag and
+		// off-centre torque. Do not copy or reset ODE's force accumulator.
+		Scene S(Box, 20.f, -0.07f);
+		dBodyAddForce(S.Body, 4.f, -7.f, 9.f);
+		dBodyAddTorque(S.Body, -1.f, 3.f, 2.f);
+		dBodySetAngularVel(S.Body, 1.f, 2.f, -1.f);
+		Response R;
+		R.Fraction = 0.7f;
+		R.Center = {0.13f, -0.1f, 0.11f};
+		R.Lift = 1234.f;
+		R.Drag = {300.f, -350.f, 100.f};
+		R.AngularRate = 8.f;
+		R.CurrentTorque = {2.f, 1.f, -0.4f};
+		AppliedLoad Fluid;
+		Require(Apply(S.Body, R, {}, 0.01f, &Fluid), "wet carry load");
+		BalanceWaterLoad(S.Body, Fluid);
+		Require((FromODE(dBodyGetForce(S.Body)) - Vector{4.f, -7.f, 9.f}).LengthSquared() < 1.e-6f &&
+			(FromODE(dBodyGetTorque(S.Body)) - Vector{-1.f, 3.f, 2.f}).LengthSquared() < 1.e-6f,
+			"preserve external force and torque");
+		Require(!Apply(S.Body, {}, {}, 0.01f, &Fluid) && !Fluid.Force.LengthSquared() && !Fluid.Torque.LengthSquared(),
+			"no stale reaction after leaving water");
+	}
+	for (float Dt : {0.005f, 0.01f, 0.02f})
+	{
+		for (int Fps : {45, 75, 120})
+		{
+			Scene S(Box, 20.f, -2.4f);
+			Vector Target{0, -2.5f, 0}, Previous = Target, Hand{};
+			float Peak = 0.f, Boarding = 0.f, Rest = 0.f;
+			bool Wet = false;
+			for (int I = 0; I < int(6.f / Dt); ++I)
+			{
+				// Quantize the target to camera frame times, including
+				// repeated samples during multiple steps in the same frame.
+				const float T = std::floor(I * Dt * Fps) / Fps;
+				if (T < 1.f)
+					Target.Y = -2.5f;
+				else if (T < 2.f)
+					Target.Y = std::min(0.05f, -2.5f + 3.8f * (T - 1.f));
+				else if (T < 3.f)
+				{
+					// Rise out of the water and climb onto a moving support.
+					const float J = std::min(9.f / Gravity, T - 2.f);
+					Target.Y = 0.05f + 9.f * J - 0.5f * Gravity * J * J;
+					Target.Z = std::min(1.2f, 3.f * (T - 2.f));
+				}
+				else if (T < 4.f)
+					Target.Y = std::max(0.05f, 0.05f + 40.5f / Gravity - 3.8f * (T - 3.f));
+				else
+					Target.Y = std::max(-2.5f, 0.05f - 3.8f * (T - 4.f));
+				Target.X = 0.18f * T;
+				Hand = HandVelocity(Hand, Target - Previous, Dt);
+				Previous = Target;
+				AppliedLoad Fluid;
+				const auto R = ApplyShape(S.Body, S.Form, S.Mass, Dt, {0.18f, 0, 0}, Props, !Wet, &Fluid);
+				Wet = R.Fraction > 0.f;
+				BalanceWaterLoad(S.Body, Fluid);
+				const Vector Error = Target - FromODE(dBodyGetPosition(S.Body));
+				const Vector F = CarryAcceleration(Error, FromODE(dBodyGetLinearVel(S.Body)) - Hand, Gravity, Dt) * S.Mass;
+				dBodyAddForce(S.Body, F.X, F.Y, F.Z);
+				dWorldStep(S.World, Dt);
+				const float Gap = std::sqrt(Error.LengthSquared());
+				if (T > 0.6f && T < 0.95f) Rest = std::max(Rest, std::abs(Error.Y));
+				if (T > 1.95f && T < 2.95f) Boarding = std::max(Boarding, Gap);
+				if (T > 3.95f) Peak = std::max(Peak, Gap);
+			}
+			const float End = dBodyGetPosition(S.Body)[1];
+			ApplyShape(S.Body, S.Form, S.Mass, Dt, {0.18f, 0, 0}, Props);
+			dWorldStep(S.World, Dt);
+			const float ReleaseSpeed = dBodyGetLinearVel(S.Body)[1];
+			for (int I = 0; I < int(4.f / Dt); ++I)
+			{
+				ApplyShape(S.Body, S.Form, S.Mass, Dt, {0.18f, 0, 0}, Props);
+				dWorldStep(S.World, Dt);
+			}
+			std::printf("CarryDive dt=%.3f fps=%d rest=%.5f boarding=%.4f dive=%.4f end=%.4f release_vy=%.3f float_y=%.4f\n",
+				Dt, Fps, Rest, Boarding, Peak, End, ReleaseSpeed, dBodyGetPosition(S.Body)[1]);
+			Require(Rest < 0.004f && Boarding < 0.70f && Peak < 0.40f && std::abs(End + 2.5f) < 0.005f &&
+				ReleaseSpeed > 0.15f && std::abs(dBodyGetPosition(S.Body)[1] - 0.128f) < 0.01f, "dive, board and release");
+		}
 	}
 }
 
@@ -639,6 +736,7 @@ int main()
 	});
 	GeometryTests();
 	EntryAndCarryTests();
+	CarryDiveTests();
 	PontoonTests();
 	PontoonContactTests();
 	ObliqueEntryTests();
